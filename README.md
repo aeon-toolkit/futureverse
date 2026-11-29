@@ -30,6 +30,9 @@ It has four parts:
      training windows for ARIMA/ETS.
    - The windowed ARIMA/ETS paper has moved to its own project; see
      `notes/handover-windowed-arima-ets.md`.
+   - `src/analogs` holds an analog (k-nearest-window) forecaster on aeon's
+     MASS, with an `Analog` entry for the M4 and LSSH-99 runs; see
+     `notes/analog-forecaster.md`.
 
 ## Install
 
@@ -80,14 +83,17 @@ src/horizon/       the simulated benchmark package (python -m horizon)
   analyse.py       summaries, significance tests, plots for one run
   compare.py       comparisons between runs
   cli.py           python -m horizon
-tests/             smoke tests and a check that the LSSH-99 tables rebuild exactly (pytest)
+src/analogs/       the analog (k-nearest-window) forecasters, see notes/analog-forecaster.md
+tests/             smoke tests, a check that the LSSH-99 tables rebuild exactly, and the
+                   analogs tests (tests/analogs, tests/test_analog_hook.py) (pytest)
 results/<run>/     one directory per aeon version and mode, see below
 equivalence/       aeon vs R and the published M4 forecasts; front page README.md
 paper/             Section 5 of the aeon paper: README.md (what builds what),
                    run_*.sh, make_tables.sh, league tables, table bodies
 scripts/           M4 and LSSH-99 experiment and scoring scripts used by paper/
                    (m_comp_experiments.py, aaltd_experiments.py, *_league.py, ...)
-                   and exploratory wrappers (window, DrCIF, levels)
+                   and exploratory wrappers (window, DrCIF, levels); analog_forecaster.py
+                   adds the Analog entry to the M4 and LSSH-99 runs
 studies/           optimiser studies behind the ARIMA/ETS fixes
 reports/           written comparisons
 notes/             working notes and handovers
