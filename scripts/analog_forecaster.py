@@ -1,24 +1,14 @@
-r"""The analog (k-nearest-window) forecaster: ``Analog`` in the M4 and LSSH-99 runs.
+r"""``Analog``, the analog forecaster (``src/analogs``), in the M4 and LSSH-99 runs.
 
-``AnalogForecaster`` (``src/analogs``) finds the k windows of the training
-series closest to its last ``window`` values and forecasts the weighted mean of
-the ``h`` values that followed each. Settings per series:
+Settings per series (n values, horizon h, period m):
 
-- window: the seasonal period m if m > 1, else 5, capped at n - h so the series
-  holds one window and its continuation. tsfknn 0.7.1's default lags are 1:m for
-  a seasonal series; otherwise the PACF-significant lags, or 1:5 when none is.
-  The PACF lags are not contiguous, so 1:5 is used.
-- k = 20 (the class default; fewer come back when fewer windows are
-  admissible), weights="distance": each continuation weighted by 1 / d, d the
-  Euclidean distance of its match (tsfknn's cf = "weighted").
-- z-normalised matching (kNN-TSPI), continuations rescaled to the last window;
-  MIMO: one search gives all h values (``series_to_series_forecast``).
-- The raw series and its period, as SCUM and AutoETS: ``--deseasonalise`` has no
-  effect on it. A series with no admissible window (too short or flat) is a
-  failed fit, as for the other entries.
+- window = m if m > 1, else 5, capped at n - h;
+- k = 20, weights="distance";
+- one search gives all h values; ``--deseasonalise`` has no effect;
+- no admissible window (too short or flat): a failed fit.
 
-Importing this module registers ``Analog`` with ``m_comp_experiments`` (also for
-the numba warm-up, as the search is aeon's MASS):
+Importing this module registers ``Analog`` with ``m_comp_experiments`` and its
+numba warm-up:
 
     PYTHONPATH=<aeon worktree> python scripts/analog_forecaster.py m4 \
         --datasets M4 --forecasters Analog ...

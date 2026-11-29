@@ -17,11 +17,10 @@ def check_weights(weights, n, name):
 
 
 class MaskedMASS(MASS):
-    """aeon's MASS with a per-call candidate mask, an added distance profile and per-channel weights.
+    """aeon's MASS with per-channel weights, a per-call candidate mask and an added distance profile.
 
-    `predict(X, k, mask=m, extra=d)`: candidates flagged by m (broadcastable to (n_cases, n_candidates)) are never
-    returned, even with `inverse_distance=True`; d (n_cases, n_candidates) is added to the distance before the top
-    k. Fewer than k matches come back when fewer are admissible. aeon's exclusion zone is kept.
+    `predict(X, k, mask=m, extra=d)`: candidates where m is True (broadcastable to (n_cases, n_candidates)) are never
+    returned; d (n_cases, n_candidates) is added to the distance. Fewer than k matches when fewer are admissible.
 
     Parameters
     ----------
@@ -30,7 +29,7 @@ class MaskedMASS(MASS):
     normalize : bool, default=False
         Use the z-normalised distance.
     channel_weights : array (n_channels,), default=None
-        The profile is sum_c w_c * profile_c. None: aeon's multichannel profile (all weights 1).
+        The profile is sum_c w_c * profile_c. None: aeon's multichannel profile.
     """
 
     def __init__(self, length, normalize=False, channel_weights=None):
@@ -87,7 +86,5 @@ class MaskedMASS(MASS):
 
 
 def causal_mask(origin, window, horizon, n_positions):
-    """(n_positions,) bool, True where a window's `horizon` continuation ends after `origin`.
-
-    p + window + horizon > origin, so build one mask per horizon."""
+    """(n_positions,) bool, True at p if p + window + horizon > origin: one mask per horizon."""
     return np.arange(n_positions) + window + horizon > origin

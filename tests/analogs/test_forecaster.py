@@ -101,8 +101,7 @@ def test_band_has_one_margin_per_hour():
 
 
 def near_flat_database():
-    """A walk with one nearly flat window (std 1e-6, above aeon's threshold) followed by a jump of 1, and a query
-    with the same shape at unit scale: the match's continuation is about 1e6 of its window's stds away."""
+    """A walk with a nearly flat window (std 1e-6) then a jump of 1 (1e6 window stds), and a query of its shape."""
     rng = np.random.default_rng(21)
     p = rng.standard_normal(24)
     db = walk(1, 600, seed=22)
@@ -135,7 +134,7 @@ WITH_DB = pytest.mark.parametrize("with_db", [True, False], ids=["database", "ow
 
 
 def small(with_db, seed, **kw):
-    """A small forecaster on a database of 3 walks, or on none (the series passed to fit is its own archive)."""
+    """A small forecaster on a database of 3 walks, or on none (fit's series is the archive)."""
     return AnalogForecaster(**{"window": 24, "k": 5, "horizon": 6, "database": walk(3, 600, seed) if with_db else None,
                                **kw})
 
