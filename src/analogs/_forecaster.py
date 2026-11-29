@@ -29,6 +29,23 @@ def _warn_if_blown_up(z):
                       "to leave such windows out.", RuntimeWarning, stacklevel=3)
 
 
+def _check_weights_option(weights):
+    """Raise a ValueError unless weights is "uniform" or "distance"."""
+    if not (isinstance(weights, str) and weights in ("uniform", "distance")):
+        raise ValueError(f'weights must be "uniform" or "distance", got {weights!r}')
+
+
+def _neighbour_weights(d2):
+    """(n_matches,) weights summing to 1 from the squared distances d2: 1 / sqrt(d2), normalised.
+
+    Exact matches (d2 <= AEON_NUMBA_STD_THRESHOLD, MASS's float noise) share the weight and the others get none, as in
+    scikit-learn's KNeighborsRegressor(weights="distance")."""
+    d2 = np.maximum(np.asarray(d2, float), 0.0)
+    exact = d2 <= AEON_NUMBA_STD_THRESHOLD
+    w = exact.astype(float) if exact.any() else 1 / np.sqrt(d2)
+    return w / w.sum()
+
+
 class AnalogForecaster(
     BaseForecaster, SeriesToSeriesForecastingMixin, IterativeForecastingMixin, DirectForecastingMixin
 ):
@@ -59,6 +76,10 @@ class AnalogForecaster(
         Weight of each channel in the window distance. None: all 1.
     exog_weights : array (n_exog,), default=None
         Weight of each future covariate in the distance. None: all 1.
+    weights : {"uniform", "distance"}, default="uniform"
+        Weight of each match in the mean. "uniform": equal weights. "distance": 1 / d, d the match's Euclidean
+        distance (window plus covariates), as scikit-learn's KNeighborsRegressor(weights="distance") and tsfknn's
+        cf="weighted"; exact matches share the weight. The band is unweighted.
 
     Notes
     -----
@@ -77,7 +98,8 @@ class AnalogForecaster(
     _tags = {"capability:horizon": True, "capability:multivariate": True, "capability:exogenous": True}
 
     def __init__(self, window=48, k=20, horizon=24, normalize=True, database=None, database_exog=None,
-                 min_std=AEON_NUMBA_STD_THRESHOLD, target=0, channel_weights=None, exog_weights=None):
+                 min_std=AEON_NUMBA_STD_THRESHOLD, target=0, channel_weights=None, exog_weights=None,
+                 weights="uniform"):
         self.window = window
         self.k = k
         self.normalize = normalize
@@ -87,9 +109,11 @@ class AnalogForecaster(
         self.target = target
         self.channel_weights = channel_weights
         self.exog_weights = exog_weights
+        self.weights = weights
         super().__init__(horizon=horizon, axis=1)
 
     def _fit(self, y, exog=None):
+        _check_weights_option(self.weights)
         for name in ("margin_", "coverage_"):                                 # a band calibrated on another archive is void
             self.__dict__.pop(name, None)
         y = np.asarray(y, float)
@@ -257,8 +281,11 @@ class AnalogForecaster(
         return self.band(self.continuations(y, self.neighbours(y, forbid=forbid, exog=exog)[0]))
 
     def _mean_forecast(self, y, prediction_horizon, exog=None):
-        """Mean of the k rescaled continuations, cut to `prediction_horizon` values."""
-        return self._continuations(y, self._neighbours(y, exog=exog)[0]).mean(0)[..., :prediction_horizon]
+        """Mean of the k rescaled continuations, weighted as `weights`, cut to `prediction_horizon` values."""
+        idx, d2 = self._neighbours(y, exog=exog)
+        c = self._continuations(y, idx)
+        mean = c.mean(0) if self.weights == "uniform" else np.tensordot(_neighbour_weights(d2), c, axes=1)
+        return mean[..., :prediction_horizon]
 
     def _forecast(self, y, exog=None):
         # aeon's forecast passes one exog to fit and to predict: here it holds y's time points, then at least the
@@ -290,4 +317,5 @@ class AnalogForecaster(
     @classmethod
     def _get_test_params(cls, parameter_set="default"):
         """Small settings for aeon's estimator checks, whose test series are too short for the defaults."""
-        return [{"window": 4, "k": 2, "horizon": 1}, {"window": 4, "k": 2, "horizon": 1, "normalize": False}]
+        return [{"window": 4, "k": 2, "horizon": 1}, {"window": 4, "k": 2, "horizon": 1, "normalize": False},
+                {"window": 4, "k": 2, "horizon": 1, "weights": "distance"}]

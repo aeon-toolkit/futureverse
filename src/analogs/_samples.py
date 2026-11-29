@@ -7,7 +7,7 @@ from aeon.similarity_search.whole_series import NaiveSeriesSearch
 from aeon.utils.numba.general import AEON_NUMBA_STD_THRESHOLD
 from numpy.lib.stride_tricks import sliding_window_view
 
-from analogs._forecaster import _warn_if_blown_up
+from analogs._forecaster import _check_weights_option, _neighbour_weights, _warn_if_blown_up
 
 
 def make_samples(database, window, horizon, stride=1, min_std=AEON_NUMBA_STD_THRESHOLD):
@@ -62,12 +62,17 @@ class SampleAnalogForecaster(BaseForecaster, SeriesToSeriesForecastingMixin):
     rerank : int, default=None
         Ask the search for `rerank` candidates and keep the k closest by exact distance (for approximate indexes
         such as SimHashIndexANN).
+    weights : {"uniform", "distance"}, default="uniform"
+        Weight of each match in the mean. "uniform": equal weights. "distance": 1 / d, d the exact Euclidean distance
+        between the z-normalised query and the sample, not the search's own (SimHashIndexANN reports 1 / collision
+        count), as scikit-learn's KNeighborsRegressor(weights="distance") and tsfknn's cf="weighted"; exact matches
+        share the weight.
     """
 
     _tags = {"capability:horizon": True}
 
     def __init__(self, search=None, window=48, k=20, horizon=24, database=None, stride=1,
-                 min_std=AEON_NUMBA_STD_THRESHOLD, rerank=None):
+                 min_std=AEON_NUMBA_STD_THRESHOLD, rerank=None, weights="uniform"):
         self.search = search
         self.window = window
         self.k = k
@@ -75,9 +80,11 @@ class SampleAnalogForecaster(BaseForecaster, SeriesToSeriesForecastingMixin):
         self.stride = stride
         self.min_std = min_std
         self.rerank = rerank
+        self.weights = weights
         super().__init__(horizon=horizon, axis=1)
 
     def _fit(self, y, exog=None):
+        _check_weights_option(self.weights)
         y = np.asarray(y, float)
         db = y if self.database is None else np.asarray(self.database, float)  # the series is its own archive
         if db.ndim > 2:
@@ -115,11 +122,16 @@ class SampleAnalogForecaster(BaseForecaster, SeriesToSeriesForecastingMixin):
         return ids, np.asarray(dist, float)
 
     def _mean_forecast(self, y, prediction_horizon):
-        """Mean of the k rescaled futures, cut to `prediction_horizon` values."""
+        """Mean of the k rescaled futures, weighted as `weights`, cut to `prediction_horizon` values."""
         shape, mu, sd = self._normalised_query(y)
         ids, _ = self._search_ids(shape, self.k)
-        _warn_if_blown_up(self.futures_[ids])                                 # the futures are in window units
-        return (self.futures_[ids].mean(0) * sd + mu)[:prediction_horizon]
+        futures = self.futures_[ids]
+        _warn_if_blown_up(futures)                                            # the futures are in window units
+        if self.weights == "uniform":
+            mean = futures.mean(0)
+        else:                                                                 # exact distances, not the search's own
+            mean = _neighbour_weights(((self.shapes_[ids] - shape) ** 2).sum(1)) @ futures
+        return (mean * sd + mu)[:prediction_horizon]
 
     def _series_to_series_forecast(self, y, prediction_horizon, exog=None):
         self._check_is_fitted()                                               # aeon's public method does not check
@@ -136,4 +148,4 @@ class SampleAnalogForecaster(BaseForecaster, SeriesToSeriesForecastingMixin):
     @classmethod
     def _get_test_params(cls, parameter_set="default"):
         """Small settings for aeon's estimator checks, whose test series are too short for the defaults."""
-        return {"window": 4, "k": 2, "horizon": 1}
+        return [{"window": 4, "k": 2, "horizon": 1}, {"window": 4, "k": 2, "horizon": 1, "weights": "distance"}]
