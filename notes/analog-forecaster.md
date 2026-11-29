@@ -20,16 +20,18 @@ that followed each.
 - **Covariates** (`exog`, `database_exog`): their squared distance over the
   `horizon` values after each window, each covariate divided by its archive
   std, times its `exog_weights`, is added to the window distance.
-- **Admissible windows:** only windows followed by `horizon` observed values,
-  at most one match per `window // 2` positions (aeon's exclusion zone).
+- **Admissible windows:** only windows followed by `horizon` observed values.
+  Matches in one series are more than `window // 2` positions apart (aeon's
+  exclusion zone).
 - **Flat windows:** with `normalize=True`, windows whose std in a target
   channel is `<= min_std` are masked out. If no window is left, the forecast
   raises a `ValueError`.
-- **Rescaling:** each continuation is put in units of its window's std around
-  its window's mean, then mapped to the query's mean and std.
-- **Blow-up warning:** a `RuntimeWarning` when a continuation is 1000 or more
-  of its window's stds from that window's mean (a nearly flat window). Raising
-  `min_std` drops such windows.
+- **Rescaling:** with `normalize=True`: each continuation is put in units of
+  its window's std around its window's mean, then mapped to the query's mean
+  and std.
+- **Blow-up warning:** with `normalize=True`: a `RuntimeWarning` when a
+  continuation is 1000 or more of its window's stds from that window's mean (a
+  nearly flat window). Raising `min_std` drops such windows.
 - **`weights`:** `"uniform"` (default) is the plain mean of the k
   continuations. `"distance"` weights each by 1 / d, d the Euclidean distance
   of its match (window plus covariates), as scikit-learn's
@@ -41,10 +43,12 @@ that followed each.
 - **Band:** `fit_interval` on held-out forecasts, then `predict_interval`.
   The band is the central range of the k continuations, widened at each step
   ahead by a split-conformal margin of the held-out scores (conformalized
-  quantile regression). The band ignores `weights`. Int target only.
-- `SampleAnalogForecaster` does the same on fixed-length samples cut from the
-  archive (`make_samples`), with any aeon whole-series search, e.g. an
-  approximate index. It has no exclusion zone and no covariates.
+  quantile regression). The band ignores `weights`. One target channel only
+  (an int `target`).
+- `SampleAnalogForecaster` matches fixed-length samples cut from the archive
+  (`make_samples`), with any aeon whole-series search, e.g. an approximate
+  index. It is univariate and always z-normalised, and has no exclusion zone,
+  no covariates and no band.
 
 ## The `Analog` entry
 
@@ -53,9 +57,9 @@ that followed each.
 the numba warm-up set. Settings per series:
 
 - `window` = the seasonal period m if m > 1, else 5, capped at n - h so the
-  series holds one window and its continuation. These are tsfknn 0.7.1's
-  default lags (1:m or 1:5). Its PACF-selected lags are not contiguous, so
-  they are not used.
+  series holds one window and its continuation. tsfknn 0.7.1's default lags
+  are 1:m for a seasonal series; otherwise the PACF-significant lags, or 1:5
+  when none is. The PACF lags are not contiguous, so 1:5 is used.
 - `k = 20`, the class default. Fewer come back when fewer windows are
   admissible.
 - `weights="distance"`.
@@ -69,15 +73,23 @@ the numba warm-up set. Settings per series:
 
 ## Running it
 
-M4, as `paper/run_m4.sh` (all 100,000 series):
+First, on the pinned aeon (8585c7bf), whose private imports may differ:
+
+```bash
+source paper/env.sh && $PY -m pytest tests/analogs tests/test_analog_hook.py
+```
+
+M4, as `paper/run_m4.sh` (all 100,000 series), to
+`<dir>/aeon/Analog/M4_Analog_Test.csv`:
 
 ```bash
 PYTHONPATH=<aeon worktree> python scripts/analog_forecaster.py m4 \
     --datasets M4 --limit-per-type 0 --backends aeon --forecasters Analog \
-    --n-jobs 32 --output-dir <dir>
+    --resume --progress-every 10000 --n-jobs 32 --output-dir <dir>
 ```
 
-LSSH-99 (30 one-step origins per series), as `paper/run_lssh99.sh`:
+LSSH-99 (30 one-step origins per series), as `paper/run_lssh99.sh`, to
+`<dir>/Analog.csv`:
 
 ```bash
 PYTHONPATH=<aeon worktree> python scripts/analog_forecaster.py aaltd \
@@ -90,6 +102,9 @@ PYTHONPATH=<aeon worktree> python scripts/analog_forecaster.py aaltd \
   patch is in place in every worker.
 - `--deseasonalise` can be passed (the paper's runs do); `Analog` still gets
   the raw series.
+- `tests/conftest.py` sets `NUMBA_NUM_THREADS=1` before any test module is
+  imported: `horizon.cli` sets it at import, and numba raises a
+  `RuntimeError` if the variable changes after numba was imported.
 
 ## What was tested
 
@@ -97,9 +112,9 @@ Full suite (`pytest tests`), 2026-11-29, on Windows 11:
 
 | Python | aeon | numpy | numba | pandas | passed | failed |
 |---|---|---|---|---|---:|---:|
-| 3.11.15 | 1.6.0 | 2.3.5 | 0.63.1 | 3.0.6 | 219 | 3 |
-| 3.14.6 | 1.6.0 | 2.3.5 | 0.63.1 | 3.0.6 | 219 | 3 |
-| 3.12.13 | main at e5609aac | 2.5.5 | 0.68.1 | 3.1.1 | 219 | 3 |
+| 3.11.15 | 1.6.0 | 2.3.5 | 0.63.1 | 3.0.6 | 224 | 3 |
+| 3.14.6 | 1.6.0 | 2.3.5 | 0.63.1 | 3.0.6 | 224 | 3 |
+| 3.12.13 | main at e5609aac | 2.5.5 | 0.68.1 | 3.1.1 | 224 | 3 |
 
 - The 3 failures fail on `main` before this branch too: the LSSH-99 table
   test (the cp1252 console cannot print Δ), `test_run_analyse_compare`
@@ -107,10 +122,13 @@ Full suite (`pytest tests`), 2026-11-29, on Windows 11:
 - `tests/analogs` (192 tests) passes everywhere, including aeon's estimator
   checks (`parametrize_with_checks`) with `weights="distance"`.
 - `tests/test_analog_hook.py`: the window rule; `fit_forecaster` on a seasonal
-  series, a short yearly-like series (n = 13, h = 6) and a one-step case gives
-  h finite values; too-short and constant series give error rows;
-  `--deseasonalise` leaves the forecast unchanged; an end-to-end M4 run on
-  three synthetic yearly series in two spawned workers.
+  series, a short yearly-like series (n = 13, h = 6), a series where the n - h
+  cap binds (n = 9, h = 6: window 3) and a one-step case gives h finite values,
+  with the rule's window and k = 20; flat series ("no admissible window") and
+  series with n <= h give error rows; `--deseasonalise` leaves the forecast
+  unchanged; `Analog` is in the numba warm-up; the script puts `src/` on
+  `sys.path` (with the editable install's entry removed); an end-to-end M4 run
+  on three synthetic yearly series in two spawned workers.
 - The `aaltd` mode was checked by reading the code only: on Windows,
   `aaltd_experiments.py` cannot run (SIGALRM, and the data path is hard-coded).
 - Not tested on aeon 8585c7bf, the commit the paper's runs use: it is not on
@@ -142,7 +160,8 @@ Full suite (`pytest tests`), 2026-11-29, on Windows 11:
 - F. Martínez, M. P. Frías, F. Charte, A. J. Rivera (2019). Time Series
   Forecasting with KNN in R: the tsfknn Package. *The R Journal* 11(2),
   229–242.
-- A. Mueen et al. The Fastest Similarity Search Algorithm for Time Series
+- A. Mueen, S. Zhong, Y. Zhu, M. Yeh, K. Kamgar, K. Viswanathan, C. K. Gupta,
+  E. Keogh (2022). The Fastest Similarity Search Algorithm for Time Series
   Subsequences under Euclidean Distance (MASS).
   <https://www.cs.unm.edu/~mueen/FastestSimilaritySearch.html>
 - C.-C. M. Yeh et al. (2016). Matrix Profile I: All Pairs Similarity Joins for
