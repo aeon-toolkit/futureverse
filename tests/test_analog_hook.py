@@ -3,6 +3,7 @@
 import csv
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
 import numpy as np
@@ -30,8 +31,8 @@ def test_window_rule():
     assert af.analog_window(10_000, 1, 1440) == 1440
 
 
-@pytest.mark.parametrize("n, h, m", [(300, 18, 12), (13, 6, 1), (2000, 1, 48)],
-                         ids=["seasonal", "yearly-like", "one-step"])
+@pytest.mark.parametrize("n, h, m", [(300, 18, 12), (13, 6, 1), (9, 6, 1), (2000, 1, 48)],
+                         ids=["seasonal", "yearly-like", "window-capped", "one-step"])
 def test_fit_forecaster_analog(n, h, m):
     y = _seasonal(n, max(m, 2))
     res = mc.fit_forecaster("aeon", af.NAME, y, h, m)
@@ -40,12 +41,23 @@ def test_fit_forecaster_analog(n, h, m):
     assert np.isfinite(res.forecast).all()
     assert res.model == "AnalogForecaster"
     assert res.params["weights"] == "distance"
+    assert res.params["window"] == af.analog_window(n, h, m)
+    assert res.params["k"] == af.K
     mc._json_dumps(res.params)
 
 
-@pytest.mark.parametrize("y", [_seasonal(7, 2), np.full(50, 100.0)], ids=["too-short", "constant"])
-def test_short_or_constant_series_is_an_error_row(y):
+@pytest.mark.parametrize("y", [_seasonal(7, 2), np.full(50, 100.0)],
+                         ids=["one-point-window", "constant"])
+def test_flat_series_is_an_error_row(y):
     res = mc.fit_forecaster("aeon", af.NAME, y, 6, 1)
+    assert res.status == "error"
+    assert res.forecast is None
+    assert "no admissible window" in res.error
+
+
+@pytest.mark.parametrize("n", [6, 4], ids=["n=h", "n<h"])
+def test_series_no_longer_than_h_is_an_error_row(n):
+    res = mc.fit_forecaster("aeon", af.NAME, _seasonal(n, 2), 6, 1)
     assert res.status == "error"
     assert res.forecast is None
 
@@ -64,7 +76,8 @@ def test_deseasonalise_flag_is_ignored(monkeypatch):
 def test_m4_end_to_end_in_spawned_workers(tmp_path):
     rows = []
     for i in range(3):
-        values = 100 + 5 * i + np.arange(20) * (1 + i) + 3 * np.sin(np.arange(20) * (i + 1))
+        t = np.arange(20)
+        values = 100 + 5 * i + t * (1 + i) + 3 * np.sin(t * (i + 1))
         rows.append(f"Y{i + 1}:1990:" + ",".join(f"{v:.3f}" for v in values))
     (tmp_path / "m4_yearly_dataset.tsf").write_text(
         "@frequency yearly\n@horizon 6\n@data\n" + "\n".join(rows) + "\n")
@@ -75,7 +88,29 @@ def test_m4_end_to_end_in_spawned_workers(tmp_path):
            "--output-dir", str(out)]
     run = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=600)
     assert run.returncode == 0, run.stderr
-    lines = (out / "aeon" / af.NAME / f"M4_{af.NAME}_Test.csv").read_text(encoding="utf-8").splitlines()
+    path = out / "aeon" / af.NAME / f"M4_{af.NAME}_Test.csv"
+    lines = path.read_text(encoding="utf-8").splitlines()
     table = list(csv.DictReader(lines[lines.index("@results") + 1:]))
     assert [r["SeriesID"] for r in table] == ["M4:1", "M4:2", "M4:3"]
     assert all(r["status"] == "ok" for r in table), [r["error"] for r in table]
+
+
+def test_analog_is_warmed_up(capsys):
+    mc.warmup_forecasters([("aeon", af.NAME)], quiet=False)
+    assert "Warm-up aeon Analog: ok" in capsys.readouterr().out
+
+
+def test_script_puts_src_on_sys_path():
+    # The editable .pth also holds src/: strip it, so only the script can add it.
+    code = textwrap.dedent(f"""
+        import importlib.util, os, runpy, sys
+        src = os.path.normcase({str(ROOT / "src")!r})
+        sys.path[:] = [p for p in sys.path if os.path.normcase(os.path.abspath(p)) != src]
+        assert importlib.util.find_spec("analogs") is None
+        runpy.run_path({str(ROOT / "scripts" / "analog_forecaster.py")!r})
+        import analogs
+        assert os.path.normcase(analogs.__file__).startswith(src + os.sep)
+    """)
+    run = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True,
+                         text=True, timeout=300)
+    assert run.returncode == 0, run.stderr
