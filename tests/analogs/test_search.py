@@ -1,8 +1,10 @@
 import numpy as np
 import pytest
-from aeon.similarity_search.subsequence import MASS
+from aeon.similarity_search.subsequence import MASS, NaiveSubsequenceSearch
+from aeon.similarity_search.whole_series import NaiveSeriesSearch
 
-from analogs import MaskedMASS, causal_mask
+import analogs
+from analogs import AnalogForecaster, MaskedMASS, causal_mask
 
 
 def test_mask_never_returned():
@@ -158,3 +160,26 @@ def test_x_index_still_hides_the_query():
     model = MaskedMASS(20, normalize=True).fit(X)
     idx, _ = model.predict(X[0, :, 100:120], k=5, X_index=(0, 100))
     assert (np.abs(idx[:, 1] - 100) > 10).all()
+
+
+def held(obj):
+    """The attribute values of obj, lists and tuples unpacked one level."""
+    for v in vars(obj).values():
+        yield from v if isinstance(v, (list, tuple)) else [v]
+
+
+def test_searches_are_mass():
+    # the package supports AnalogForecaster on aeon's MASS only: no naive subsequence or whole-series search anywhere
+    rng = np.random.default_rng(0)
+    y = rng.standard_normal(400).cumsum()
+    db3 = rng.standard_normal((2, 3, 300)).cumsum(-1)
+    plain = AnalogForecaster(window=24, k=5, horizon=12).fit(y)
+    weighted = AnalogForecaster(window=24, k=5, horizon=12, database=db3, channel_weights=[1.0, 2.0, 0.5]).fit(db3[0])
+    covariate = AnalogForecaster(window=24, k=5, horizon=12).fit(y, exog=rng.standard_normal((400, 2)))
+    for f in (plain, weighted, covariate):
+        assert isinstance(f.search_, MASS) and isinstance(f.search_, MaskedMASS)
+        for obj in (f, f.search_):
+            assert not any(isinstance(v, (NaiveSubsequenceSearch, NaiveSeriesSearch)) for v in held(obj))
+    assert len(weighted.search_.channels_) == 3 and all(type(m) is MASS for m in weighted.search_.channels_)
+    assert type(covariate.exog_search_) is MASS
+    assert "SampleAnalogForecaster" not in analogs.__all__ and "make_samples" not in analogs.__all__

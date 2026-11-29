@@ -83,7 +83,7 @@ src/horizon/       the simulated benchmark package (python -m horizon)
   analyse.py       summaries, significance tests, plots for one run
   compare.py       comparisons between runs
   cli.py           python -m horizon
-src/analogs/       the analog (k-nearest-window) forecasters, see notes/analog-forecaster.md
+src/analogs/       the analog (k-nearest-window) forecaster, see notes/analog-forecaster.md
 tests/             smoke tests, a check that the LSSH-99 tables rebuild exactly, and the
                    analogs tests (tests/analogs, tests/test_analog_hook.py) (pytest)
 results/<run>/     one directory per aeon version and mode, see below

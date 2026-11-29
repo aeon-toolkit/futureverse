@@ -2,9 +2,8 @@
 
 import numpy as np
 import pytest
-from aeon.similarity_search.whole_series import SimHashIndexANN
 
-from analogs import AnalogForecaster, SampleAnalogForecaster
+from analogs import AnalogForecaster
 
 
 def walk(n_series=3, n=600, seed=0):
@@ -20,14 +19,11 @@ def test_uniform_is_the_default_and_unchanged():
     db = walk(3, 500, seed=1)
     q = walk(1, 200, seed=2)[0]
     f = AnalogForecaster(window=30, k=10, horizon=12, database=db).fit(db[0])
-    assert f.weights == "uniform" and SampleAnalogForecaster().weights == "uniform"
+    assert f.weights == "uniform"
     yhat = f.series_to_series_forecast(q, 12)
     np.testing.assert_array_equal(yhat, f.continuations(q, f.neighbours(q)[0]).mean(0))
     g = AnalogForecaster(window=30, k=10, horizon=12, database=db, weights="uniform").fit(db[0])
     np.testing.assert_array_equal(g.series_to_series_forecast(q, 12), yhat)
-    s = SampleAnalogForecaster(window=30, k=10, horizon=12, database=db).fit(db[0])
-    t = SampleAnalogForecaster(window=30, k=10, horizon=12, database=db, weights="uniform").fit(db[0])
-    np.testing.assert_array_equal(t.series_to_series_forecast(q, 12), s.series_to_series_forecast(q, 12))
 
 
 def test_distance_weights_are_inverse_distance():
@@ -66,10 +62,6 @@ def test_one_admissible_match():
     idx, _ = f.neighbours(q)
     assert len(idx) == 1
     np.testing.assert_allclose(f.series_to_series_forecast(q, H), f.continuations(q, idx)[0])
-    s = SampleAnalogForecaster(window=W, k=5, horizon=H, database=db, weights="distance").fit(db[0])
-    assert len(s.shapes_) == 1
-    _, mu, sd = s._normalised_query(q)
-    np.testing.assert_allclose(s.series_to_series_forecast(q, H), s.futures_[0] * sd + mu)
 
 
 def test_distance_weights_multichannel_target():
@@ -95,30 +87,6 @@ def test_distance_weights_with_covariates():
     np.testing.assert_allclose(yhat, inverse_distance_mean(d2, f.continuations(q, idx)))
 
 
-@pytest.mark.parametrize("search, rerank", [(None, None), (SimHashIndexANN(random_state=0), 50),
-                                            (SimHashIndexANN(random_state=0), None)])
-def test_sample_weights_use_exact_distances(search, rerank):
-    y = walk(1, 2000, seed=9)[0]
-    f = SampleAnalogForecaster(search, window=48, k=10, horizon=24, rerank=rerank, weights="distance").fit(y)
-    q = walk(1, 200, seed=16)[0]                                             # not in the archive: no exact match
-    shape, mu, sd = f._normalised_query(q)
-    ids, _ = f.neighbours(q)
-    d2 = ((f.shapes_[ids] - shape) ** 2).sum(1)                              # exact, whatever the search reports
-    np.testing.assert_allclose(f.series_to_series_forecast(q, 24), inverse_distance_mean(d2, f.futures_[ids]) * sd + mu)
-
-
-def test_equal_distances_give_the_uniform_forecast():
-    # a query with std <= min_std has an all-zero shape: every z-normalised sample is at distance sqrt(window)
-    db = walk(2, 500, seed=10)
-    q = 5 + 0.01 * np.random.default_rng(11).standard_normal(48)
-    kw = dict(window=48, k=10, horizon=24, database=db, min_std=0.1)
-    f = SampleAnalogForecaster(**kw, weights="distance").fit(db[0])
-    g = SampleAnalogForecaster(**kw).fit(db[0])
-    yhat = f.series_to_series_forecast(q, 24)
-    np.testing.assert_allclose(yhat, g.series_to_series_forecast(q, 24))
-    assert np.isfinite(yhat).all() and not np.allclose(yhat, q.mean())     # the futures still move the forecast
-
-
 def test_band_ignores_weights():
     db = walk(3, 600, seed=12)
     W, H = 24, 12
@@ -137,5 +105,3 @@ def test_invalid_weights_raise(weights):
     db = walk(2, 300, seed=15)
     with pytest.raises(ValueError, match="weights"):
         AnalogForecaster(window=20, k=5, horizon=10, database=db, weights=weights).fit(db[0])
-    with pytest.raises(ValueError, match="weights"):
-        SampleAnalogForecaster(window=20, k=5, horizon=10, database=db, weights=weights).fit(db[0])
