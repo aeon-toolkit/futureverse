@@ -51,7 +51,8 @@ class AnalogForecaster(
 ):
     """Analog (k-nearest-window) forecaster built on aeon's MASS.
 
-    Forecasts the mean of what followed the k archive windows closest to the last `window` values of y.
+    Forecasts the mean (weighted as `weights`) of what followed the k archive windows closest to the last `window`
+    values of y.
 
     Parameters
     ----------
@@ -69,7 +70,7 @@ class AnalogForecaster(
     database_exog : array (n_series, [n_exog,] n_timepoints), default=None
         Future covariates of `database`.
     min_std : float, default=AEON_NUMBA_STD_THRESHOLD
-        Windows with std <= min_std in a target channel are never matched.
+        With normalize=True, windows with std <= min_std in a target channel are never matched.
     target : int, list of int or "all", default=0
         Channel(s) to forecast. An int gives univariate outputs.
     channel_weights : array (n_channels,), default=None
@@ -85,11 +86,11 @@ class AnalogForecaster(
     -----
     - Distance: sum_c w_c d_c over the window + sum_e v_e d_e over the `horizon` values after it, with d squared
       Euclidean distances and each covariate divided by its archive std (Delle Monache et al. 2013).
-    - Only windows followed by `horizon` observed values are matched, at most one per window // 2 (aeon's exclusion
-      zone).
+    - Only windows followed by `horizon` observed values are matched. Matches in one series are more than window // 2
+      positions apart (aeon's exclusion zone).
     - `exog` has one row per time point: y's in `fit` (without a database), the `horizon` ahead in `predict`,
       `series_to_series_forecast`, `neighbours` and `predict_interval`, both in `forecast` and `direct_forecast`.
-    - `fit_interval` then `predict_interval`: a conformalized quantile band, calibrated per hour ahead (Romano et al.
+    - `fit_interval` then `predict_interval`: a conformalized quantile band, calibrated per step ahead (Romano et al.
       2019; Stankeviciute et al. 2021). Int target only.
     - A RuntimeWarning flags a continuation 1000 or more window stds from its window's mean (a nearly flat window).
       Raise `min_std` to drop such windows.
@@ -222,7 +223,8 @@ class AnalogForecaster(
         return y[:, -self.window:]
 
     def neighbours(self, y, k=None, forbid=None, exog=None):
-        """(idx, dist): (series, position) of the k best matches of y's last `window` values, and their distances.
+        """(idx, d2): (series, position) of the k best matches of y's last `window` values, and their squared distances
+        (the window's plus the covariates').
 
         forbid: bool, broadcastable to (n_series, n_positions), windows to skip. exog: (horizon, n_exog)."""
         self._check_is_fitted()
@@ -255,7 +257,7 @@ class AnalogForecaster(
     def fit_interval(self, queries, truths, idx, coverage=0.8):
         """Calibrate the band on held-out queries (n, window), their matches idx (n, k, 2) and truths (n, horizon).
 
-        Sets margin_ (horizon,): the conformal widening of the continuations' central range at each hour ahead."""
+        Sets margin_ (horizon,): the conformal widening of the continuations' central range at each step ahead."""
         self._require_scalar_target("the band")
         truths = np.asarray(truths, float)
         if not len(queries) == len(idx) == len(truths):
@@ -264,7 +266,7 @@ class AnalogForecaster(
         if truths.shape != lo.shape:
             raise ValueError(f"truths must have the shape {lo.shape}: the `horizon` values that followed each query")
         scores = np.maximum(lo - truths, truths - hi)                  # (n, horizon); > 0: truth outside the range
-        self.margin_, self.coverage_ = conformal_quantile(scores, coverage), coverage   # one margin per hour ahead
+        self.margin_, self.coverage_ = conformal_quantile(scores, coverage), coverage   # one margin per step ahead
         return self
 
     def band(self, futures):

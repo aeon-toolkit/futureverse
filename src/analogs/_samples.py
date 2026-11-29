@@ -40,8 +40,8 @@ class SampleAnalogForecaster(BaseForecaster, SeriesToSeriesForecastingMixin):
     """Analog forecaster on fixed-length samples, searched with an aeon whole-series search.
 
     `fit` cuts the archive into z-normalised windows and what followed them (`make_samples`). The forecast is the
-    mean of the k nearest samples' futures, rescaled to the query's mean and std. Nearly flat matches raise a
-    RuntimeWarning, as in `AnalogForecaster`.
+    mean (weighted as `weights`) of the k nearest samples' futures, rescaled to the query's mean and std. Nearly flat
+    matches raise a RuntimeWarning, as in `AnalogForecaster`.
 
     Parameters
     ----------

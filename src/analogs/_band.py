@@ -4,7 +4,7 @@ import numpy as np
 
 
 def central_range(futures, coverage):
-    """(lower, upper): at each hour, the range that holds the central share `coverage` of the futures (..., k, H)."""
+    """(lower, upper): at each step, the range that holds the central share `coverage` of the futures (..., k, H)."""
     if not 0 < coverage < 1:
         raise ValueError("coverage must be strictly between 0 and 1")
     return np.quantile(futures, [(1 - coverage) / 2, (1 + coverage) / 2], axis=-2)
