@@ -92,8 +92,8 @@ class AnalogForecaster(
       `series_to_series_forecast`, `neighbours` and `predict_interval`, both in `forecast` and `direct_forecast`.
     - `fit_interval` then `predict_interval`: a conformalized quantile band, calibrated per step ahead (Romano et al.
       2019; Stankeviciute et al. 2021). Int target only.
-    - A RuntimeWarning flags a continuation 1000 or more window stds from its window's mean (a nearly flat window).
-      Raise `min_std` to drop such windows.
+    - With normalize=True, a RuntimeWarning flags a continuation 1000 or more window stds from its window's mean (a
+      nearly flat window). Raise `min_std` to drop such windows.
     """
 
     _tags = {"capability:horizon": True, "capability:multivariate": True, "capability:exogenous": True}

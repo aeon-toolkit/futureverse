@@ -55,6 +55,9 @@ def test_flat_series_is_an_error_row(y):
     assert "no admissible window" in res.error
 
 
+# n=h: numpy warns on the std of an empty history; the harness turns it into an error row.
+@pytest.mark.filterwarnings("ignore:Degrees of freedom <= 0:RuntimeWarning")
+@pytest.mark.filterwarnings("ignore:invalid value encountered:RuntimeWarning")
 @pytest.mark.parametrize("n", [6, 4], ids=["n=h", "n<h"])
 def test_series_no_longer_than_h_is_an_error_row(n):
     res = mc.fit_forecaster("aeon", af.NAME, _seasonal(n, 2), 6, 1)
@@ -100,17 +103,24 @@ def test_analog_is_warmed_up(capsys):
     assert "Warm-up aeon Analog: ok" in capsys.readouterr().out
 
 
+SKIP_CODE = 77  # the subprocess exits with it when analogs is findable without src/
+
+
 def test_script_puts_src_on_sys_path():
     # The editable .pth also holds src/: strip it, so only the script can add it.
     code = textwrap.dedent(f"""
         import importlib.util, os, runpy, sys
         src = os.path.normcase({str(ROOT / "src")!r})
         sys.path[:] = [p for p in sys.path if os.path.normcase(os.path.abspath(p)) != src]
-        assert importlib.util.find_spec("analogs") is None
+        if importlib.util.find_spec("analogs") is not None:
+            sys.exit({SKIP_CODE})
         runpy.run_path({str(ROOT / "scripts" / "analog_forecaster.py")!r})
         import analogs
         assert os.path.normcase(analogs.__file__).startswith(src + os.sep)
     """)
     run = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True,
                          text=True, timeout=300)
+    if run.returncode == SKIP_CODE:
+        pytest.skip("analogs is importable without src/ (non-editable install): "
+                    "the script's sys.path insert cannot be observed")
     assert run.returncode == 0, run.stderr
