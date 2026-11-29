@@ -1,4 +1,4 @@
-"""The analog forecaster: an aeon forecaster that averages what followed the best-matching windows of an archive."""
+"""AnalogForecaster: forecasts what followed the closest windows of an archive."""
 
 import warnings
 
@@ -20,7 +20,7 @@ BLOWUP = 1e3   # a continuation this many of its window's stds from that window'
 
 
 def _warn_if_blown_up(z):
-    """Warn if a continuation in window units, z = (c - mu_w) / sd_w, reaches BLOWUP."""
+    """Warn if a continuation z, in its window's stds from its window's mean, reaches BLOWUP."""
     peak = np.abs(z).max(initial=0.0)
     if peak >= BLOWUP:
         warnings.warn(f"a match's continuation is {peak:.3g} of its window's standard deviations away from that "
@@ -36,10 +36,7 @@ def _check_weights_option(weights):
 
 
 def _neighbour_weights(d2):
-    """(n_matches,) weights summing to 1 from the squared distances d2: 1 / sqrt(d2), normalised.
-
-    Exact matches (d2 <= AEON_NUMBA_STD_THRESHOLD, MASS's float noise) share the weight and the others get none, as in
-    scikit-learn's KNeighborsRegressor(weights="distance")."""
+    """Match weights 1 / sqrt(d2), normalised; exact matches (d2 <= AEON_NUMBA_STD_THRESHOLD) share all the weight."""
     d2 = np.maximum(np.asarray(d2, float), 0.0)
     exact = d2 <= AEON_NUMBA_STD_THRESHOLD
     w = exact.astype(float) if exact.any() else 1 / np.sqrt(d2)
@@ -49,24 +46,22 @@ def _neighbour_weights(d2):
 class AnalogForecaster(
     BaseForecaster, SeriesToSeriesForecastingMixin, IterativeForecastingMixin, DirectForecastingMixin
 ):
-    """Analog (k-nearest-window) forecaster built on aeon's MASS.
+    """Analog (k-nearest-window) forecaster on aeon's MASS.
 
-    Forecasts the mean (weighted as `weights`) of what followed the k archive windows closest to the last `window`
-    values of y.
+    Forecasts the mean of what followed the k archive windows closest to the last `window` values of y.
 
     Parameters
     ----------
     window : int, default=48
         Length of the matched windows.
     k : int, default=20
-        Number of matches averaged.
+        Number of matches.
     horizon : int, default=24
-        Length of each continuation, and the longest `series_to_series_forecast`. `predict` gives the value
-        `horizon` steps ahead.
+        Length of the continuations. `predict` gives the value `horizon` steps ahead.
     normalize : bool, default=True
-        Match z-normalised windows and rescale each continuation to the query's mean and std.
+        Match z-normalised windows; rescale continuations to the query's mean and std.
     database : array (n_series, [n_channels,] n_timepoints), default=None
-        The archive. If None, the series passed to `fit`.
+        The archive. None: the series passed to `fit`.
     database_exog : array (n_series, [n_exog,] n_timepoints), default=None
         Future covariates of `database`.
     min_std : float, default=AEON_NUMBA_STD_THRESHOLD
@@ -74,26 +69,24 @@ class AnalogForecaster(
     target : int, list of int or "all", default=0
         Channel(s) to forecast. An int gives univariate outputs.
     channel_weights : array (n_channels,), default=None
-        Weight of each channel in the window distance. None: all 1.
+        Weight of each channel in the distance. None: all 1.
     exog_weights : array (n_exog,), default=None
-        Weight of each future covariate in the distance. None: all 1.
+        Weight of each covariate in the distance. None: all 1.
     weights : {"uniform", "distance"}, default="uniform"
-        Weight of each match in the mean. "uniform": equal weights. "distance": 1 / d, d the match's Euclidean
-        distance (window plus covariates), as scikit-learn's KNeighborsRegressor(weights="distance") and tsfknn's
-        cf="weighted"; exact matches share the weight. The band is unweighted.
+        Weight of each match in the mean: equal, or 1 / d with d its Euclidean distance (exact matches share the
+        weight). The band is unweighted.
 
     Notes
     -----
-    - Distance: sum_c w_c d_c over the window + sum_e v_e d_e over the `horizon` values after it, with d squared
-      Euclidean distances and each covariate divided by its archive std (Delle Monache et al. 2013).
-    - Only windows followed by `horizon` observed values are matched. Matches in one series are more than window // 2
-      positions apart (aeon's exclusion zone).
-    - `exog` has one row per time point: y's in `fit` (without a database), the `horizon` ahead in `predict`,
-      `series_to_series_forecast`, `neighbours` and `predict_interval`, both in `forecast` and `direct_forecast`.
-    - `fit_interval` then `predict_interval`: a conformalized quantile band, calibrated per step ahead (Romano et al.
-      2019; Stankeviciute et al. 2021). Int target only.
-    - With normalize=True, a RuntimeWarning flags a continuation 1000 or more window stds from its window's mean (a
-      nearly flat window). Raise `min_std` to drop such windows.
+    - Distance: sum_c w_c d_c over the window + sum_e v_e d_e over the `horizon` after it; d squared Euclidean,
+      covariates divided by their archive std (Delle Monache et al. 2013).
+    - Only windows followed by `horizon` observed values are matched, more than window // 2 apart within a series.
+    - `exog`, one row per time point: y's in `fit` (without a database), the `horizon` ahead when predicting, both in
+      `forecast` and `direct_forecast`.
+    - `fit_interval` then `predict_interval`: a conformalized quantile band per step ahead (Romano et al. 2019).
+      Int target only.
+    - With normalize=True, a RuntimeWarning flags a continuation >= 1000 window stds from its window's mean (a nearly
+      flat window): raise `min_std`.
     """
 
     _tags = {"capability:horizon": True, "capability:multivariate": True, "capability:exogenous": True}
@@ -223,8 +216,7 @@ class AnalogForecaster(
         return y[:, -self.window:]
 
     def neighbours(self, y, k=None, forbid=None, exog=None):
-        """(idx, d2): (series, position) of the k best matches of y's last `window` values, and their squared distances
-        (the window's plus the covariates').
+        """(idx, d2): (series, position) of the k best matches of y's last `window` values, and their squared distances.
 
         forbid: bool, broadcastable to (n_series, n_positions), windows to skip. exog: (horizon, n_exog)."""
         self._check_is_fitted()
@@ -255,9 +247,9 @@ class AnalogForecaster(
         return c[:, 0] if isinstance(self.target, (int, np.integer)) else c
 
     def fit_interval(self, queries, truths, idx, coverage=0.8):
-        """Calibrate the band on held-out queries (n, window), their matches idx (n, k, 2) and truths (n, horizon).
+        """Calibrate the band on held-out queries (n, [n_channels,] window), matches idx (n, k, 2), truths (n, horizon).
 
-        Sets margin_ (horizon,): the conformal widening of the continuations' central range at each step ahead."""
+        Sets margin_ (horizon,), the conformal widening of the central range per step ahead."""
         self._require_scalar_target("the band")
         truths = np.asarray(truths, float)
         if not len(queries) == len(idx) == len(truths):
@@ -283,7 +275,7 @@ class AnalogForecaster(
         return self.band(self.continuations(y, self.neighbours(y, forbid=forbid, exog=exog)[0]))
 
     def _mean_forecast(self, y, prediction_horizon, exog=None):
-        """Mean of the k rescaled continuations, weighted as `weights`, cut to `prediction_horizon` values."""
+        """Mean of the k rescaled continuations, weighted as `weights`, over `prediction_horizon` steps."""
         idx, d2 = self._neighbours(y, exog=exog)
         c = self._continuations(y, idx)
         mean = c.mean(0) if self.weights == "uniform" else np.tensordot(_neighbour_weights(d2), c, axes=1)
@@ -318,6 +310,6 @@ class AnalogForecaster(
 
     @classmethod
     def _get_test_params(cls, parameter_set="default"):
-        """Small settings for aeon's estimator checks, whose test series are too short for the defaults."""
+        """Small settings for aeon's estimator checks (short test series)."""
         return [{"window": 4, "k": 2, "horizon": 1}, {"window": 4, "k": 2, "horizon": 1, "normalize": False},
                 {"window": 4, "k": 2, "horizon": 1, "weights": "distance"}]

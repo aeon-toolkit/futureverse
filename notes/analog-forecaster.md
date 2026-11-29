@@ -5,7 +5,7 @@ An analog (k-nearest-window) forecaster, offered to aeon. The code is
 adds it to the M4 and LSSH-99 runs as the entry `Analog`. No results yet: the
 runs are left to the owner of the data and the server.
 
-## What the forecasters do
+## What the forecaster does
 
 `AnalogForecaster` finds the k windows of an archive closest to the last
 `window` values of the series, and forecasts the mean of the `horizon` values
@@ -45,10 +45,6 @@ that followed each.
   ahead by a split-conformal margin of the held-out scores (conformalized
   quantile regression). The band ignores `weights`. One target channel only
   (an int `target`).
-- `SampleAnalogForecaster` matches fixed-length samples cut from the archive
-  (`make_samples`), with any aeon whole-series search, e.g. an approximate
-  index. It is univariate and always z-normalised, and has no exclusion zone,
-  no covariates and no band.
 
 ## The `Analog` entry
 
@@ -112,14 +108,14 @@ Full suite (`pytest tests`), 2026-11-29, on Windows 11:
 
 | Python | aeon | numpy | numba | pandas | passed | failed |
 |---|---|---|---|---|---:|---:|
-| 3.11.15 | 1.6.0 | 2.3.5 | 0.63.1 | 3.0.6 | 224 | 3 |
-| 3.14.6 | 1.6.0 | 2.3.5 | 0.63.1 | 3.0.6 | 224 | 3 |
-| 3.12.13 | main at e5609aac | 2.5.5 | 0.68.1 | 3.1.1 | 224 | 3 |
+| 3.11.15 | 1.6.0 | 2.3.5 | 0.63.1 | 3.0.6 | 174 | 3 |
+| 3.14.6 | 1.6.0 | 2.3.5 | 0.63.1 | 3.0.6 | 174 | 3 |
+| 3.12.13 | main at e5609aac | 2.5.5 | 0.68.1 | 3.1.1 | 174 | 3 |
 
 - The 3 failures fail on `main` before this branch too: the LSSH-99 table
   test (the cp1252 console cannot print Δ), `test_run_analyse_compare`
   (KeyError `'scope'`), `test_sweep_quick` (36 rows, 72 expected).
-- `tests/analogs` (192 tests) passes everywhere, including aeon's estimator
+- `tests/analogs` (142 tests) passes everywhere, including aeon's estimator
   checks (`parametrize_with_checks`) with `weights="distance"`.
 - `tests/test_analog_hook.py`: the window rule; `fit_forecaster` on a seasonal
   series, a short yearly-like series (n = 13, h = 6), a series where the n - h

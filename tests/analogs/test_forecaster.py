@@ -5,7 +5,7 @@ import pytest
 from aeon.base._base import _clone_estimator
 from sklearn.exceptions import NotFittedError
 
-from analogs import SampleAnalogForecaster, causal_mask, central_range, conformal_quantile
+from analogs import causal_mask, central_range, conformal_quantile
 from analogs._forecaster import AnalogForecaster
 
 
@@ -101,8 +101,7 @@ def test_band_has_one_margin_per_hour():
 
 
 def near_flat_database():
-    """A walk with one nearly flat window (std 1e-6, above aeon's threshold) followed by a jump of 1, and a query
-    with the same shape at unit scale: the match's continuation is about 1e6 of its window's stds away."""
+    """A walk with a nearly flat window (std 1e-6) then a jump of 1 (1e6 window stds), and a query of its shape."""
     rng = np.random.default_rng(21)
     p = rng.standard_normal(24)
     db = walk(1, 600, seed=22)
@@ -117,8 +116,6 @@ def test_near_flat_match_warns():
     assert tuple(f.neighbours(p)[0][0]) == (0, 100)
     with pytest.warns(RuntimeWarning, match="nearly flat"):
         f.series_to_series_forecast(p, 12)
-    with pytest.warns(RuntimeWarning, match="nearly flat"):
-        SampleAnalogForecaster(window=24, k=1, horizon=12, database=db).fit(db[0]).series_to_series_forecast(p, 12)
     f.set_params(min_std=1e-3).fit(db[0])           # a larger min_std leaves the window out, and the warning
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -131,14 +128,13 @@ def test_ordinary_data_does_not_warn():
         warnings.simplefilter("error")
         for q in walk(5, 100, seed=24):
             AnalogForecaster(window=24, k=10, horizon=12, database=db).fit(db[0]).series_to_series_forecast(q, 12)
-            SampleAnalogForecaster(window=24, k=10, horizon=12, database=db).fit(db[0]).series_to_series_forecast(q, 12)
 
 
 WITH_DB = pytest.mark.parametrize("with_db", [True, False], ids=["database", "own-series"])
 
 
 def small(with_db, seed, **kw):
-    """A small forecaster on a database of 3 walks, or on none (the series passed to fit is its own archive)."""
+    """A small forecaster on a database of 3 walks, or on none (fit's series is the archive)."""
     return AnalogForecaster(**{"window": 24, "k": 5, "horizon": 6, "database": walk(3, 600, seed) if with_db else None,
                                **kw})
 
