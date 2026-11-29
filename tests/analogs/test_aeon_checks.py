@@ -1,4 +1,4 @@
-"""aeon's own estimator checks, run on the forecaster with the settings of their _get_test_params."""
+"""aeon's own estimator checks, run on the forecaster with the settings of its _get_test_params."""
 
 from aeon.testing.estimator_checking import parametrize_with_checks
 
