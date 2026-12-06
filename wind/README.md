@@ -18,7 +18,7 @@ forecasting code of aeon 1.7.
 | --- | --- |
 | `paper/make_paper.sh` | Rebuilds every table and figure in the paper; see [Rebuilding the tables and figures](#rebuilding-the-tables-and-figures). |
 | `paper/` | One generator per table or figure, plus `paper_collections.py`, which defines the series in each collection. |
-| `results/aeon-8585c7bf/` | Per-series scores (relative MAE against the naive forecast, test origins 30–59) that the generators read: about 17 MB. |
+| `results/aeon-8585c7bf/` | Per-series scores (relative MAE against the naive forecast, test origins 30–59) behind the paper's tables and figures, and nothing else: about 17 MB. |
 | `MANIFEST-raw.csv` | The raw forecast stores some generators also read: each file's path relative to `$RESULTS`, size and SHA-256. |
 | `scripts/` | Experiment runners (`run_*.sh`), forecasters, scorers and collection builders. |
 | `data/` | The simulated series of Section 4 (`sim-series.npz`, `sim-break-series.npz`). |
@@ -42,10 +42,10 @@ Two tables are cut by hand and not generated: `wind_sail_compact.tex` (from `win
 | 5 WIND | `make_tables.py` | `lssh_main`, `lssh_schemes`, `m4_main`, `m4_schemes` |
 | | `make_wind_tables.py` | `wind_main`, `wind_other`, `wind_ablation`, `lssh_periods`, `m4_periods`, `lssh_windows` |
 | | `avew_2x2_table.py`, `make_wind_tables2.py`, `alternatives_table.py`, `ar_table.py` | `avew_2x2`, `wind_diversity`, `alternatives`, `ar_methods` |
-| | `scripts/plot_single_windows.py` | `figures/single_windows` |
+| | `scripts/plot_single_windows.py`, `make_figures.py` | `figures/single_windows`, `figures/memory_profile` |
 | 6 SAIL | `wind_sail_table.py`, `sail_section_tables.py` | `wind_sail`, `sail_components`, `sail_deep`, `sail_fm` |
 | 7 Ablation | `sail_ablation_tables.py`, `sail_sensitivity.py` | `sail_level1`, `insample_bias`, `sail_sensitivity`, `sail_drop` |
-| Appendix | `cd_comparison.py`, `cd_wind_scum.py`, `m4_scum_official.py`, `make_figures.py` | `wind_ml`, `figures/cd_lssh98`, `figures/cd_wind_scum_*`, `figures/m4_scum_scatter_ours`, `figures/memory_profile` |
+| Appendix | `cd_wind_scum.py` | `figures/cd_wind_scum_*` |
 
 Most generators need only `results/`. A few also read raw files under `$RESULTS`, as listed in
 `MANIFEST-raw.csv`:
@@ -54,9 +54,7 @@ Most generators need only `results/`. A few also read raw files under `$RESULTS`
 - the deep-learning and foundation-model forecasts (`*-deep`, `*-fm`);
 - the LSSH-98 truth file (`lssh99-window-fitstats-8585c7bf/AutoETS.csv`).
 
-These are too large for git and will be archived separately. `cd_comparison.py` and
-`make_wind_tables2.py` also read the machine learning results of Banwell et al. (2026) from
-`$FORECASTING_RESULTS/results_refit`.
+These are too large for git and will be archived separately.
 
 ## Rerunning the experiments
 

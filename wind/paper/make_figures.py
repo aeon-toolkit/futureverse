@@ -78,7 +78,10 @@ def memory_profile() -> None:
         e = a * (1 - a) ** (k - 1)
         e /= e.sum()
         lo, hi = (a, hi) if e[:1000].sum() < target else (lo, a)
+    # AveW (Pesaran and Timmermann): as many windows as WIND (12 + whole), equally spaced from 0.1 n to n
+    avew = implied_weights(np.linspace(0.1 * n, n, len(GRID) + 1).round().astype(int), n)
     curves = {"Window grid, equal weights": (grid, "#2a78d6", "-"),
+              "AveW, 13 windows from $0.1n$ to $n$": (avew, "#6250d6", "-"),
               "Exponential, same weight on last 1,000": (e, "#eb6834", "-"),
               "Single window, $w=1{,}000$": (np.where(k <= 1000, 1 / 1000, np.nan), "#1baf7a", "-"),
               "Whole series": (np.full(n, 1 / n), "#eda100", "-")}
@@ -105,7 +108,8 @@ def memory_profile() -> None:
     print(f"grid: weight on last 1000 = {target:.3f}; exponential rate {a:.5f} "
           f"(half-life {np.log(2) / -np.log(1 - a):.0f}); grid weight k=1 {grid[0]:.4f}, "
           f"k=100 {grid[99]:.5f}, k=1000 {grid[999]:.6f}, k=9000 {grid[8999]:.7f}; "
-          f"exponential weight k=9000 {e[8999]:.2e}")
+          f"exponential weight k=9000 {e[8999]:.2e}; AveW weight on last 1000 {avew[:1000].sum():.3f}, "
+          f"k=1 {avew[0]:.6f}, k=9000 {avew[8999]:.2e}")
 
 
 if __name__ == "__main__":

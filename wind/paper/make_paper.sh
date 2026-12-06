@@ -12,29 +12,26 @@ cd "$(dirname "$0")/.."
 : "${PY:=python}"
 export WIND_PAPER="${WIND_PAPER:-$HOME/Papers/ijf-wind}" MPLBACKEND=Agg
 mkdir -p "$WIND_PAPER/tables" "$WIND_PAPER/figures"
-CMP=results/aeon-8585c7bf/lssh98-comparison-inputs
 fail=0
 run() { echo "== $*"; "$PY" "$@" || { echo "FAILED: $*"; fail=1; }; }
 
 # Section 4: simulation
 run paper/sim_results.py                                  # sim.tex, sim_break.tex, figures/sim_windows.pdf
 # Section 5: WIND
-run paper/make_tables.py                                  # lssh_main, lssh_schemes, m4_main, m4_schemes
-run paper/make_wind_tables.py                             # wind_main, wind_other, wind_ablation, lssh/m4_periods, lssh_windows
+run paper/run_funcs.py make_tables lssh_main lssh_schemes m4_main m4_schemes
+run paper/run_funcs.py make_wind_tables main_tables ablation_table periods_table fixed_windows_table m4_periods_table
+                                                          # wind_main, wind_other, wind_ablation, lssh_periods, lssh_windows, m4_periods
 run paper/avew_2x2_table.py                               # avew_2x2.tex
-run paper/make_wind_tables2.py --chronos $CMP/chronos2_rel.csv   # wind_diversity.tex
+run paper/run_funcs.py make_wind_tables2 diversity_table  # wind_diversity.tex
 run paper/alternatives_table.py                           # alternatives.tex
 run paper/ar_table.py                                     # ar_methods.tex
 run scripts/plot_single_windows.py --paper --out "$WIND_PAPER/figures"   # single_windows.pdf
+run paper/run_funcs.py make_figures memory_profile        # figures/memory_profile.pdf
 # Section 6: SAIL
 run paper/wind_sail_table.py                              # wind_sail.tex (wind_sail_compact.tex is a hand-cut subset)
 run paper/sail_section_tables.py                          # sail_components, sail_deep, sail_fm
-# Section 7: ablation
+# Section 7 and appendix
 run paper/sail_ablation_tables.py                         # sail_level1, insample_bias
 run paper/sail_sensitivity.py                             # sail_sensitivity, sail_drop
-# Appendix
-run paper/cd_comparison.py --scratch $CMP --out "$WIND_PAPER/figures/cd_lssh98.pdf" --table "$WIND_PAPER/tables/wind_ml.tex"
 run paper/cd_wind_scum.py --out "$WIND_PAPER/figures"     # cd_wind_scum_{lssh99,m4long}.pdf
-run paper/m4_scum_official.py                             # figures/m4_scum_scatter_ours.pdf
-run paper/make_figures.py                                 # figures/memory_profile.pdf
 exit $fail
