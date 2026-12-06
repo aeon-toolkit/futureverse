@@ -1,5 +1,8 @@
 # horizon
 
+> **Putting WIND in your SAIL** — code, per-series results and a one-command rebuild of every
+> table and figure in the paper are in [`wind/`](wind/README.md).
+
 Experiments comparing aeon's statistical forecasters with other forecasting
 toolkits, and the evaluation behind changes proposed to aeon.
 
@@ -28,8 +31,8 @@ It has four parts:
    - `studies/` holds the optimiser studies behind the ARIMA/ETS fixes.
    - `notes/` holds exploratory analyses, such as DrCIF and deseasonalising, and
      training windows for ARIMA/ETS.
-   - The windowed ARIMA/ETS paper has moved to its own project; see
-     `notes/handover-windowed-arima-ets.md`.
+   - The windowed ARIMA/ETS work became the WIND/SAIL paper; its code and results are in
+     [`wind/`](wind/README.md).
    - `src/analogs` holds an analog (k-nearest-window) forecaster on aeon's
      MASS, with an `Analog` entry for the M4 and LSSH-99 runs; see
      `notes/analog-forecaster.md`.
