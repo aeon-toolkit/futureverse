@@ -46,6 +46,7 @@ the paper, and the figures differ only in PDF metadata. Two tables are cut by ha
 | | `cd_all.py` | `figures/cd_all_mae`, `figures/cd_all_rmse` (and `results/aeon-8585c7bf/cd_all_{mae,rmse}.csv`) |
 | 7 Ablation | `sail_ablation_tables.py`, `sail_sensitivity.py` | `sail_level1`, `insample_bias`, `sail_sensitivity`, `sail_drop` |
 | | `wind_when.py` (exploratory: when WIND helps SAIL; needs `cd_all.py` first) | `wind_when_terciles`, `wind_when_rules` |
+| | `scripts/verify_wind_when.py`, `scripts/verify_wind_when_timing.py` (independent checks of Section 7.5: recomputes both tables and checks that the rules use only data before the first test origin) | prints OK/DIFF per table row |
 | Appendix | `cd_wind_scum.py` | `figures/cd_wind_scum_*` |
 
 Most generators need only `results/`. A few also read raw files under `$RESULTS`, as listed in

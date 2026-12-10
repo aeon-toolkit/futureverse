@@ -2,14 +2,23 @@
 
 1. Series properties, computed on the history before the first test origin only, against the per-series gain
    of WIND-SAIL over SAIL on the whole series (log ratio of relative MAE / RMSE, test origins 30..59, from
-   cd_all.py's per-series scores). Main property: the absolute change in the lag-1 autocorrelation of the
-   first differences between the first 80% and the last 20% of the history. Table wind_when_terciles.tex:
+   cd_all.py's per-series scores). Main property, the change in autocorrelation: with y_1..y_T the
+   observations before the first test origin (T = n - 30; the target at origin o is y[n - 60 + o]) and
+   d = diff(y) (length T - 1), split d at c = floor(0.8 (T - 1)) into d[:c] and d[c:]; for each segment the
+   lag-1 sample autocorrelation r = sum (d_t - m)(d_{t-1} - m) / sum (d_t - m)^2 with m the segment's own mean
+   (r = 0 for a constant segment: one GIFT-Eval series); change = |r2 - r1|. The Fisher z-test (a heuristic:
+   its variance assumes independent pairs) is z = (atanh r2 - atanh r1) / sqrt(1/(c-3) + 1/(T-1-c-3)),
+   two-sided normal p. Table wind_when_terciles.tex:
    geometric mean ratio WIND-SAIL / SAIL (whole) within terciles of that change (cut points pooled over the
    701 series). Spearman correlations of all candidate properties are printed.
 2. Rules that choose, once per series and before the test period, between WIND-SAIL and SAIL (whole):
    - validation: the lower MAE over the 30 validation origins (0..29), from scripts/sail_all_origins.py;
    - test: WIND if a Fisher z-test of the autocorrelation change has p < 0.05;
-   - held-out threshold: WIND if the change exceeds a threshold chosen on the other three collections.
+   - held-out threshold: WIND if the change exceeds a threshold chosen on the other three collections
+     (minimising their geometric mean test relative MAE: it uses other collections' test errors).
+   The first two use only each series' observations before the first test origin. Ties in validation MAE
+   (one series, both zero) go to SAIL on the whole series. Verified independently by
+   scripts/verify_wind_when.py and verify_wind_when_timing.py (statsmodels acf and Holm, scores rebuilt from the raw forecasts).
    Table wind_when_rules.tex.
 
     python paper/wind_when.py     # needs cd_all.py output and scripts/sail_all_origins.py
