@@ -28,7 +28,7 @@ from paper_collections import filt  # noqa: E402
 HERE = Path(__file__).resolve().parent
 SRC = HERE.parent / "results" / "aeon-8585c7bf" / "stew-train" / "sensitivity"
 OUT = Path(os.environ.get("WIND_PAPER", Path.home() / "Papers" / "ijf-wind")) / "tables"
-BMS = [("lssh99", "LSSH-98"), ("m4long", "M4"), ("giftsub", "GIFT-Eval"), ("fevsub", "fev-bench")]
+BMS = [("lssh99", "LSSH-98"), ("m4long", "Long M4"), ("giftsub", "GIFT-Eval"), ("fevsub", "fev-bench")]
 K = [("rel_mse_last10", "10"), ("rel_mse_last25", "25"), ("rel_mse_last50", "50"), ("rel_mse_last100", "100"),
      ("rel_mse_last200", "200"), ("rel_mse", "all")]
 A = ["0.5", "1", "2", "4", "8", "16"]

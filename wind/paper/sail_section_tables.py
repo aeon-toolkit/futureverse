@@ -2,8 +2,8 @@
 test origins 30..59, relative MAE per series (MAE / naive MAE), geometric mean over series; Wilcoxon signed-rank on
 per-series log ratios against WIND-SAIL, Holm over the rows within each collection.
 
-- ``sail_components.tex``: WIND-SAIL against each of its six WIND members and the statistical baselines SCUM and
-  TBATS (statsforecast AutoTBATS) fitted to the whole series, on LSSH-98, M4 (paper_collections),
+- ``sail_components.tex``: WIND-SAIL against each of its six WIND members and the statistical baselines fitted to
+  the whole series: SCUM, TBATS (statsforecast AutoTBATS), MSTL-ETS, DHR, Prophet and AutoMFLES (stats_baselines.py), on LSSH-98, M4 (paper_collections),
   GIFT-Eval and fev-bench (single-member stew_train.py runs cached by scripts/audit_30_59.py).
 - ``sail_fm.tex``: WIND-SAIL against zero-shot foundation models (fm_extra.py / fm_m4long.py; <bm>-fm), published
   models only. Toto-1.0 on M4 only once its rerun without the padding bug is done.
@@ -32,8 +32,9 @@ from paper_collections import filt  # noqa: E402
 RES = HERE.parent / "results" / "aeon-8585c7bf"
 RAW = Path(os.environ.get("RESULTS", "/local/ajb2u23/Results/Forecasting"))
 OUT = Path(os.environ.get("WIND_PAPER", Path.home() / "Papers" / "ijf-wind")) / "tables"
-BMS = [("lssh99", "LSSH-98"), ("m4long", "M4"), ("giftsub", "GIFT-Eval"), ("fevsub", "fev-bench")]
+BMS = [("lssh99", "LSSH-98"), ("m4long", "Long M4"), ("giftsub", "GIFT-Eval"), ("fevsub", "fev-bench")]
 SAIL = ["AutoARIMA", "AutoCES", "AutoETS", "AutoTAR", "DOTM", "ARLongDiff"]
+BASELINES = ["MSTL-ETS", "DHR", "Prophet", "AutoMFLES"]   # stats_baselines.py; DHR tabled, the others mentioned in the text only
 ST = RES / "stew-train" / "audit" / "stew"
 DEEP = {  # label -> {bm: csv globs}: trained once per series at origin 30 (deep_onestep.py --fit-once)
     "N-BEATS": {"lssh99": ["lssh98-deep/NBEATS_fit1_*.csv"], "m4long": ["m4long-deep/NBEATS_fit1_*.csv"],
@@ -50,6 +51,9 @@ DEEP = {  # label -> {bm: csv globs}: trained once per series at origin 30 (deep
                 "giftsub": ["giftsub-deep/TimesNet_fit1_*.csv"], "fevsub": ["fevsub-deep/TimesNet_fit1_*.csv"]},
 }
 
+# DEEP_INPUT=long: the reruns with the longer input (deep_onestep.py --long-input, *_fit1L_*), for comparison
+if os.environ.get("DEEP_INPUT") == "long":
+    DEEP = {k: {b: [g.replace("_fit1_", "_fit1L_") for g in gs] for b, gs in v.items()} for k, v in DEEP.items()}
 
 FM = {  # label -> {bm: csv globs}; published models first
     "Chronos-2": {"lssh99": ["lssh99-fm/chronos2-20261123.csv"], "m4long": ["m4long-fm/chronos2.csv"],
@@ -78,11 +82,18 @@ def baseline(bm, f):
         d = "lssh99-window-all" if bm == "lssh99" else "m4long-window"
         pp = pd.read_csv(RES / d / "per_problem.csv")
         return filt(pp[pp.forecaster == "SCUM"].set_index("problem")["full"].dropna(), bm, col=None)
-    p = RAW / f"{bm}-window-resid-8585c7bf" / f"{f}.csv"
-    if not p.exists():
-        return None
-    d = pd.read_csv(p, usecols=["problem", "origin", "window", "pred", "actual", "naive"])
-    d = filt(d[(d.window == 0) & (d.origin >= 30) & (d.origin < 60)], bm)
+    if f in BASELINES:   # scripts/stats_baselines.py
+        p = RAW / f"{bm}-baselines-8585c7bf" / f"{f}.csv"
+        if not p.exists():
+            return None
+        d = pd.read_csv(p)
+        d = filt(d[(d.status == "ok") & (d.origin >= 30) & (d.origin < 60)], bm)
+    else:
+        p = RAW / f"{bm}-window-resid-8585c7bf" / f"{f}.csv"
+        if not p.exists():
+            return None
+        d = pd.read_csv(p, usecols=["problem", "origin", "window", "pred", "actual", "naive"])
+        d = filt(d[(d.window == 0) & (d.origin >= 30) & (d.origin < 60)], bm)
     if d.empty or (d.groupby("problem").size() < 30).any():
         return None
     g = d.assign(e=(d.pred - d.actual).abs(), n=(d.naive - d.actual).abs()).groupby("problem")
@@ -143,6 +154,6 @@ def table(rows_fn, name, labels, block=None):
 
 if __name__ == "__main__":
     table(lambda bm, f, n: member(bm, f) if f in SAIL else baseline(bm, f), "sail_components.tex",
-          SAIL + ["SCUM", "TBATS"], block=("SCUM", "Statistical baselines (whole series)"))
+          SAIL + ["SCUM", "TBATS", "DHR"], block=("SCUM", "Statistical baselines"))
     table(lambda bm, m, n: deep(bm, DEEP[m][bm], n), "sail_deep.tex", list(DEEP))
     table(lambda bm, m, n: deep(bm, FM[m][bm], n), "sail_fm.tex", list(FM))

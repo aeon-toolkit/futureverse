@@ -33,5 +33,7 @@ run paper/sail_section_tables.py                          # sail_components, sai
 # Section 7 and appendix
 run paper/sail_ablation_tables.py                         # sail_level1, insample_bias
 run paper/sail_sensitivity.py                             # sail_sensitivity, sail_drop
+run paper/cd_all.py                                       # cd_all_{mae,rmse}.pdf (needs scripts/run_cd_forecasts.sh)
+run paper/wind_when.py                                    # wind_when_{terciles,rules}.tex (needs cd_all.py, scripts/sail_all_origins.py)
 run paper/cd_wind_scum.py --out "$WIND_PAPER/figures"     # cd_wind_scum_{lssh99,m4long}.pdf
 exit $fail

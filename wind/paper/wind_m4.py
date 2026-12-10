@@ -34,6 +34,7 @@ RUNS = {"SCUM": R / "m4-window-scum-8585c7bf", "AutoETS": R / "m4-window-8585c7b
         "CES": R / "m4-window-stew-8585c7bf"}
 # other aeon statistical forecasters with window runs on M4 (not in the main table)
 OTHER = {"AutoTAR": R / "m4-window-stew-8585c7bf", "SETAR": R / "m4-window-stew-8585c7bf",
+         "ARLongDiff": R / "m4-window-stew-8585c7bf",
          "ARIMA": R / "m4-window-8585c7bf", "ETS": R / "m4-window-8585c7bf"}
 
 

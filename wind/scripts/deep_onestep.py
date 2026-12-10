@@ -27,6 +27,7 @@ from neuralforecast import NeuralForecast  # noqa: E402
 from neuralforecast.models import DLinear, NBEATS, NHITS, NLinear, PatchTST, TiDE, TimesNet  # noqa: E402
 
 RES = Path("/local/ajb2u23/Results/Forecasting")
+DAILY_CYCLE = {24, 48, 96, 144, 288}   # periods of a daily cycle (as lssh99_window.py / stats_baselines.py)
 CLS = {"NBEATS": NBEATS, "PatchTST": PatchTST, "NHITS": NHITS, "DLinear": DLinear, "NLinear": NLinear,
        "TiDE": TiDE, "TimesNet": TimesNet}
 CFG = {"NBEATS": (1000, 1e-3), "NHITS": (1000, 1e-3), "DLinear": (5000, 1e-4), "NLinear": (5000, 1e-4),
@@ -39,10 +40,13 @@ ap.add_argument("--shard", type=int, default=0)
 ap.add_argument("--nshards", type=int, default=1)
 ap.add_argument("--tag", default="", help="output <model><tag>_<shard>.csv, e.g. _o30 for origins 30..39 added to a 40..59 run")
 ap.add_argument("--fit-once", action="store_true", help="fit once at the first origin, forecast all origins with it")
+ap.add_argument("--long-input", action="store_true",
+                help="input covers two of the longest seasonal cycles (7 m for a daily cycle): "
+                     "min(2048, max(48, 4 m, 2 m_long), n // 2); results tagged L")
 ap.add_argument("--problems", nargs="*", help="only these series (testing)")
 args = ap.parse_args()
 if args.fit_once:
-    args.tag = "_fit1" + args.tag
+    args.tag = "_fit1" + ("L" if args.long_input else "") + args.tag
 out = RES / f"{args.benchmark}-deep"
 data = dict(np.load(RES / f"{args.benchmark}-series.npz"))
 per = pd.read_csv(out / "periods.csv").set_index("problem").period
@@ -55,11 +59,18 @@ probs = sorted(args.problems or data)[args.shard::args.nshards]
 
 
 def make(model, p, n):
-    inp = int(min(512, max(48, 4 * int(per.get(p, 1))), max(8, n // 4)))
+    m = int(per.get(p, 1))
+    if args.long_input:   # two weeks for a daily cycle (as TBATS/DHR periods), else two longest cycles
+        m_long = 7 * m if m in DAILY_CYCLE else m
+        inp = int(min(2048, max(48, 4 * m, 2 * m_long), max(8, n // 2)))
+    else:
+        inp = int(min(512, max(48, 4 * m), max(8, n // 4)))
     steps, lr = CFG[model]
     kw = dict(h=1, input_size=inp, random_seed=0, max_steps=steps, learning_rate=lr, scaler_type="standard",
               enable_progress_bar=False, enable_model_summary=False, logger=False,
               accelerator="gpu" if torch.cuda.is_available() else "cpu", devices=1)
+    if model == "PatchTST" and inp > 512:   # long input: about as many observations per batch as 1,024 windows
+        kw["windows_batch_size"] = max(64, 1024 * 512 // inp)   # of 512 (the default batch runs out of GPU memory)
     if model == "NBEATS":
         kw["stack_types"] = ["identity"] * 3
     if model == "DLinear" and inp <= 25:

@@ -32,8 +32,7 @@ WIND_PAPER=out PY=$PY bash paper/make_paper.sh
 ```
 
 This writes `out/tables/*.tex` and `out/figures/*.pdf`. Every table comes out byte-identical to
-the paper. The exception is `sail_deep.tex`, which picks up deep-learning runs still in progress.
-Two tables are cut by hand and not generated: `wind_sail_compact.tex` (from `wind_sail.tex`) and
+the paper, and the figures differ only in PDF metadata. Two tables are cut by hand and not generated: `wind_sail_compact.tex` (from `wind_sail.tex`) and
 `sim_wind.tex` (from `sim.tex`).
 
 | Section | Generator | Output |
@@ -44,7 +43,9 @@ Two tables are cut by hand and not generated: `wind_sail_compact.tex` (from `win
 | | `avew_2x2_table.py`, `make_wind_tables2.py`, `alternatives_table.py`, `ar_table.py` | `avew_2x2`, `wind_diversity`, `alternatives`, `ar_methods` |
 | | `scripts/plot_single_windows.py`, `make_figures.py` | `figures/single_windows`, `figures/memory_profile` |
 | 6 SAIL | `wind_sail_table.py`, `sail_section_tables.py` | `wind_sail`, `sail_components`, `sail_deep`, `sail_fm` |
+| | `cd_all.py` | `figures/cd_all_mae`, `figures/cd_all_rmse` (and `results/aeon-8585c7bf/cd_all_{mae,rmse}.csv`) |
 | 7 Ablation | `sail_ablation_tables.py`, `sail_sensitivity.py` | `sail_level1`, `insample_bias`, `sail_sensitivity`, `sail_drop` |
+| | `wind_when.py` (exploratory: when WIND helps SAIL; needs `cd_all.py` first) | `wind_when_terciles`, `wind_when_rules` |
 | Appendix | `cd_wind_scum.py` | `figures/cd_wind_scum_*` |
 
 Most generators need only `results/`. A few also read raw files under `$RESULTS`, as listed in
@@ -52,6 +53,10 @@ Most generators need only `results/`. A few also read raw files under `$RESULTS`
 
 - the per-window forecast and residual stores (`*-window-resid-8585c7bf`, 588 MB);
 - the deep-learning and foundation-model forecasts (`*-deep`, `*-fm`);
+- the statistical baselines of Section 6.1 (`*-baselines-8585c7bf/DHR.csv`) and SCUM on the whole series;
+- the forecasts of WIND-SAIL, SAIL on the whole series and WIND-ARLongDiff behind the critical difference
+  diagrams and the WIND selection rules (`cd-forecasts/`, from `scripts/run_cd_forecasts.sh`);
+- the series themselves (`*-series.npz`) and their periods (`*-deep/periods.csv`);
 - the LSSH-98 truth file (`lssh99-window-fitstats-8585c7bf/AutoETS.csv`).
 
 These are too large for git and will be archived separately.
@@ -67,7 +72,12 @@ and every run is resumable.
 | Scoring and combination rules | `scripts/lssh99_window_score.py`, `scripts/window_resid.py` |
 | M4 with the M4 horizons | `scripts/m4_window.py` |
 | SAIL, and its sensitivity and leave-one-out ablation | `scripts/stew_train.py`; `run_sail_sensitivity.sh` |
+| Statistical baselines (MSTL-ETS, DHR, Prophet, AutoMFLES) | `scripts/stats_baselines.py`; DHR with unique Fourier frequencies: `run_dhr_rerun.sh` |
+| ARLongDiff with the M4 horizons | `run_m4_arlongdiff.sh` |
+| SAIL forecasts for the critical difference diagrams, and WIND-SAIL and SAIL at all 60 origins for the WIND selection rules | `run_cd_forecasts.sh` (`stew_train.py --save-forecasts`, `sail_all_origins.py`) |
 | Deep learners, trained once per series at origin 30 | `scripts/deep_onestep.py --fit-once`; `run_deep_fit1.sh` |
+| Deep learners refitted at every origin (the check in Section 6.2) | `run_deep_refit30.sh` |
+| Deep learners with a longer input (two weeks for a daily cycle; Section 6.2) | `deep_onestep.py --fit-once --long-input`; `run_deep_fit1_long.sh` |
 | Foundation models | `scripts/fm_m4long.py`, `scripts/fm_extra.py`; `run_fm_*.sh` |
 | Simulation | `scripts/simulate_series.py`, then `lssh99_window.py --benchmark sim`; `run_sim_window.sh` |
 | Collections | `scripts/series_source.py` (LSSH-98, long M4, fev-bench); `gifteval/` (GIFT-Eval) |

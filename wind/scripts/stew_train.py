@@ -88,6 +88,9 @@ def main():
     ap.add_argument("--warm", type=int, default=WARM,
                     help="score from test origin 30 + warm (default 10, the warm-up of the rolling weights; "
                          "0 scores all 30 test origins, rolling a=4 then starting from the median)")
+    ap.add_argument("--save-forecasts", nargs="*", default=[],
+                    help="also write the test forecasts of these combinations (e.g. 'rel_mse_last50 a=4') to "
+                         "forecasts_<tag>.csv: problem, origin, method, pred, actual, naive")
     ap.add_argument("--alphas", nargs="+", type=float, default=list(A),
                     help="weight exponents a (default 1 2 4); a = 0 gives the unweighted mean")
     args = ap.parse_args()
@@ -128,7 +131,7 @@ def main():
     S_all = s.groupby(["problem", "member", "origin"])[args.stats].mean()
     truth = d.drop_duplicates(["problem", "origin"]).set_index(["problem", "origin"])
     idx = pd.MultiIndex.from_product([pool, range(60)])
-    res = {}
+    res, saved = {}, []
     for prob in sorted(d.problem.unique()):
         t = truth.loc[prob].reindex(range(60))
         y, nv = t.actual.to_numpy(), t.naive.to_numpy()
@@ -152,6 +155,8 @@ def main():
                         fc[f"gain {k} a={a}"] = weighted(f, np.maximum(0, 1 - v) ** a)
             for k, v in fc.items():
                 out.setdefault(k, []).append(abs(v - y[o]))
+            for k in args.save_forecasts:
+                saved.append((prob, o, k, fc[k], y[o], nv[o]))
         res[prob] = {k: np.mean(v) / n_mae for k, v in out.items()}
     rel = pd.DataFrame(res).T.dropna()
     sd = rel.index.map(sub_daily).to_numpy(bool)
@@ -168,6 +173,9 @@ def main():
         tag += f"_from{T0 + args.warm}"
     tab.round(6).to_csv(args.out / f"summary_{tag}.csv")
     rel.to_csv(args.out / f"per_problem_{tag}.csv")
+    if saved:
+        pd.DataFrame(saved, columns=["problem", "origin", "method", "pred", "actual", "naive"]).to_csv(
+            args.out / f"forecasts_{tag}.csv", index=False)
     pd.set_option("display.width", 220)
     print(f"{args.benchmark}: {len(rel)} series ({sd.sum()} sub-daily), pool {len(pool)}: "
           f"{', '.join(pool)}; statistics over {args.over}; test origins {T0 + args.warm}..59")

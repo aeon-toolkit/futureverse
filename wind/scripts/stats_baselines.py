@@ -34,6 +34,7 @@ import csv
 import os
 import sys
 import time
+from fractions import Fraction
 import warnings
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
@@ -79,8 +80,11 @@ def n_harmonics(q: int) -> int:
 
 
 def fourier(t0: int, n: int, ss: list[int]) -> np.ndarray:
+    # each frequency once: harmonic 7 of the weekly period 7m is harmonic 1 of m, and a duplicate column makes
+    # the regression rank deficient. The sine at the Nyquist frequency (2j = q) is identically zero: dropped.
     t = np.arange(t0, t0 + n)[:, None]
-    cols = [f(2 * np.pi * j * t / q) for q in ss for j in range(1, n_harmonics(q) + 1) for f in (np.sin, np.cos)]
+    freqs = sorted({Fraction(j, q) for q in ss for j in range(1, n_harmonics(q) + 1)})
+    cols = [f(2 * np.pi * float(fr) * t) for fr in freqs for f in ((np.cos,) if fr == Fraction(1, 2) else (np.sin, np.cos))]
     return np.hstack(cols) if cols else np.zeros((n, 0))
 
 
