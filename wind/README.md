@@ -48,6 +48,7 @@ the paper, and the figures differ only in PDF metadata. Two tables are cut by ha
 | | `wind_when.py` (exploratory: when WIND helps SAIL; needs `cd_all.py` first) | `wind_when_terciles`, `wind_when_rules` |
 | | `scripts/verify_wind_when.py`, `scripts/verify_wind_when_timing.py` (independent checks of Section 7.5: recomputes both tables and checks that the rules use only data before the first test origin) | prints OK/DIFF per table row |
 | Appendix | `cd_wind_scum.py` | `figures/cd_wind_scum_*` |
+| Supplement | `deep_long_input_table.py` (deep learners with the default and the longer input, 24 comparisons) | `deep_long_input` |
 
 Most generators need only `results/`. A few also read raw files under `$RESULTS`, as listed in
 `MANIFEST-raw.csv`:
