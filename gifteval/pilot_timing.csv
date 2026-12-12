@@ -1,0 +1,8 @@
+config,len,season,h,sec_longest
+electricity/15T/short,140208,96,48,55.772011136985384
+electricity/H/short,35016,24,48,4.554274549998809
+solar/10T/short,52512,144,48,6.713854369008914
+saugeenday/D/short,23711,1,30,3.510472714959178
+temperature_rain_with_missing/short,695,1,30,0.08660762704676017
+LOOP_SEATTLE/5T/short,105072,288,48,21.74185305600986
+bitbrains_fast_storage/5T/short,8592,288,48,1.648899285995867

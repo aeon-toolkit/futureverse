@@ -1,0 +1,2 @@
+forecaster,group,series,whole_owa,wind_owa,better,worse,p,change_%,p_holm
+ARLongDiff,all long,5070,0.8902647320490293,0.9042453010241402,2773,2283,5.884200688951815e-11,1.5703833333859274,5.884200688951815e-11
