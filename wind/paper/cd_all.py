@@ -93,6 +93,9 @@ def gm(x):
     return float(np.exp(np.log(x).mean()))
 
 
+LABEL = {"SAIL (whole series)": "SAIL"}   # "(whole series)" squashed the diagrams
+
+
 def main():
     dm, _ = collect(list(T.DEEP))
     dd = pd.DataFrame(dm).dropna()
@@ -106,7 +109,8 @@ def main():
         print(tag, len(d), "series", d.index.str.split("/").str[0].value_counts().to_dict())
         print("  geometric mean:", {k: round(gm(d[k]), 3) for k in names})
         print("  mean rank:", d.rank(axis=1).mean().sort_values().round(2).to_dict())
-        fig, ax = plot_critical_difference(np.log(d.to_numpy()), list(d.columns), lower_better=True, alpha=0.05,
+        labels = [LABEL.get(c, c) for c in d.columns]   # shorter plot labels; the CSV keeps the full names
+        fig, ax = plot_critical_difference(np.log(d.to_numpy()), labels, lower_better=True, alpha=0.05,
                                            width=6, textspace=1.6)
         fig.savefig(FIG / f"cd_all_{tag}.pdf", bbox_inches="tight")
         d.to_csv(HERE.parent / "results" / "aeon-8585c7bf" / f"cd_all_{tag}.csv")
