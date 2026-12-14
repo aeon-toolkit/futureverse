@@ -45,7 +45,8 @@ The generators need three inputs besides this repository:
 ```bash
 mkdir -p raw && tar -xzf wind-sail-raw.tar.gz -C raw    # $RESULTS defaults to ./raw
 (cd raw && tail -n +2 ../MANIFEST-raw.csv | awk -F, '{print $3"  "$1}' | sha256sum -c --quiet)
-AEON=/path/to/aeon M4_HOME=/path/to/m4 source env.sh    # sets $PY and $RESULTS, puts aeon on PYTHONPATH
+export AEON=/path/to/aeon M4_HOME=/path/to/m4
+source env.sh    # sets $PY and $RESULTS, puts aeon on PYTHONPATH
 WIND_PAPER=out PY=$PY bash paper/make_paper.sh
 ```
 
