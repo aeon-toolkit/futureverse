@@ -9,8 +9,9 @@ forecasters for long time series*.
   DOTM and ARLongDiff. Each is weighted by its inverse in-sample relative MSE over its last 50
   residuals, raised to the power 4.
 
-Everything here was run with aeon's forecasters at commit `8585c7bf`, which matches the
-forecasting code of aeon 1.7.
+Everything here was run with aeon's forecasters at commit `8585c7bf`: public aeon commit
+`d75263943` plus the changes in `aeon_dev/aeon-8585c7bf.patch` (AutoARIMA, AutoETS and their
+optimiser utilities); see [Prerequisites](#prerequisites).
 
 ## Contents
 
@@ -23,11 +24,28 @@ forecasting code of aeon 1.7.
 | `scripts/` | Experiment runners (`run_*.sh`), forecasters, scorers and collection builders. |
 | `data/` | The simulated series of Section 4 (`sim-series.npz`, `sim-break-series.npz`). |
 | `gifteval/`, `equivalence/m4_score.py` | Collection building for GIFT-Eval sub-daily, and M4 data access and scoring. |
+| `aeon_dev/` | The aeon code the experiments need beyond public aeon: the patch giving commit `8585c7bf`, and the AR (Burg) and 4Theta code loaded by `scripts/m_comp_experiments.py`. |
+| `scripts/foundation/` | Wrappers that give Chronos-2, TiRex and Moirai 2.0 aeon's forecaster interface (`fm_m4long.py`). |
+| `requirements/` | Package versions of the environments: `stats.txt` for everything except the deep learners and foundation models, `wind-fm.txt` for neuralforecast, Chronos-2 and TiRex, and one file per other foundation model. |
 
 ## Rebuilding the tables and figures
 
+The generators need three inputs besides this repository:
+
+1. **aeon at `8585c7bf`**, at `$AEON` (see [Prerequisites](#prerequisites)).
+2. **The raw forecast stores**, extracted to `$RESULTS`: `wind-sail-raw.tar.gz` (270 MB; 747 MB
+   extracted; SHA-256 `d846d280c9a6148fca3201084153a4b8b55b84144df39feb40242bdb6f010555`), from
+   ARCHIVE_URL. It holds the 266 files listed with sizes and SHA-256 in `MANIFEST-raw.csv`.
+3. **The M4 data**, at `$M4_HOME`: the six `m4_*_dataset.tsf` files from the Monash forecasting
+   repository (<https://forecastingdata.org>), and in `official/` the
+   M4 test sets (`Yearly-test.csv` ... `Hourly-test.csv`) and the Naive2 submission
+   (`submission-Naive2.csv`, in the point forecasts archive), from
+   <https://github.com/Mcompetitions/M4-methods>.
+
 ```bash
-source env.sh     # sets $PY and $RESULTS, and puts aeon on PYTHONPATH
+mkdir -p raw && tar -xzf wind-sail-raw.tar.gz -C raw    # $RESULTS defaults to ./raw
+(cd raw && tail -n +2 ../MANIFEST-raw.csv | awk -F, '{print $3"  "$1}' | sha256sum -c --quiet)
+AEON=/path/to/aeon M4_HOME=/path/to/m4 source env.sh    # sets $PY and $RESULTS, puts aeon on PYTHONPATH
 WIND_PAPER=out PY=$PY bash paper/make_paper.sh
 ```
 
@@ -61,7 +79,7 @@ Most generators need only `results/`. A few also read raw files under `$RESULTS`
 - the series themselves (`*-series.npz`) and their periods (`*-deep/periods.csv`);
 - the LSSH-98 truth file (`lssh99-window-fitstats-8585c7bf/AutoETS.csv`).
 
-These are too large for git and will be archived separately.
+These are too large for git and are in the archive above.
 
 ## Rerunning the experiments
 
@@ -90,10 +108,20 @@ origins are used only for validation.
 ## Prerequisites
 
 - **aeon `8585c7bf`.** The runners expect a clean checkout of this commit at `$AEON`, and
-  `env.sh` checks for it. The commit is not yet on GitHub.
+  `env.sh` checks for it. To make it from public aeon:
+
+  ```bash
+  git clone https://github.com/aeon-toolkit/aeon && cd aeon
+  git checkout d75263943 && git apply /path/to/this/repo/aeon_dev/aeon-8585c7bf.patch
+  ```
+
+  This gives the same files as `8585c7bf`, but not its commit hash, so `check_worktree` in `env.sh`
+  will not pass: skip it or commit the patch and set `COMMIT` to the new hash.
 - **ARLongDiff and AutoTAR.** These come from aeon development branches that
-  `scripts/m_comp_experiments.py` loads alongside it: set `AEON_AR` (Burg and the AR recursion,
-  aeon commit `4ee6b1401`) and `AEON_4THETA` (4Theta, commit `7ff22023f`) to checkouts of those
-  commits. `scripts/run_sarima_window.sh` needs `AEON_REPO`, an aeon clone.
-- **Python packages.** The deep learners use `neuralforecast` 3.3.1. The foundation models use
-  their own packages; see the `fm_*.py` scripts.
+  `scripts/m_comp_experiments.py` loads alongside it. The files it loads are in `aeon_dev/ar`
+  (Burg and the AR recursion, aeon commit `4ee6b1401`) and `aeon_dev/four_theta` (4Theta, commit
+  `7ff22023f`); `AEON_AR` and `AEON_4THETA` override them. AutoTAR is in `8585c7bf` itself.
+  `scripts/run_sarima_window.sh` (AutoSARIMA, not in the paper) needs `AEON_REPO`, an aeon clone.
+- **Python packages.** `requirements/` lists the package versions in each environment as it
+  is now (Python 3.11, except Toto 2.0 on 3.12). The deep learners use `neuralforecast` 3.3.1. Each
+  foundation model has its own environment (`$VENVS/wind-<model>`); see the `fm_*.py` scripts.

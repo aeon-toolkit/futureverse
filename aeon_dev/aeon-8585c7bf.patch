@@ -1,0 +1,1724 @@
+diff --git a/aeon/forecasting/stats/_arima.py b/aeon/forecasting/stats/_arima.py
+index 755acba3c..0b50c4595 100644
+--- a/aeon/forecasting/stats/_arima.py
++++ b/aeon/forecasting/stats/_arima.py
+@@ -9,2 +9,4 @@ __all__ = ["ARIMA", "AutoARIMA"]
+ 
++import time
++
+ import numpy as np
+@@ -15,3 +17,4 @@ from aeon.forecasting.utils._extract_paras import _extract_arma_params
+ from aeon.forecasting.utils._hypo_tests import kpss_test
+-from aeon.forecasting.utils._nelder_mead import nelder_mead
++from aeon.forecasting.utils._loss_functions import _arima_css_aic, _is_stationary_ar
++from aeon.forecasting.utils._nelder_mead import _fit_arima_parameters
+ from aeon.forecasting.utils._undifference import _undifference
+@@ -54,5 +57,6 @@ class ARIMA(BaseForecaster, IterativeForecastingMixin):
+         Presence of a constant/intercept term in the model.
+-    grid : int: 0
+     iterations : int, default = 200
+-        Maximum number of iterations to use in the Nelder-Mead parameter search.
++        Maximum number of Nelder-Mead iterations per optimisation run. The
++        parameters are fitted with three runs, from the series mean, from
++        Hannan-Rissanen estimates and from the best of those, keeping the best.
+ 
+@@ -128,2 +132,11 @@ class ARIMA(BaseForecaster, IterativeForecastingMixin):
+         """
++        return self._fit_with_parameters(y, exog)
++
++    def _fit_with_parameters(self, y, exog=None, parameters=None):
++        """Fit as ``_fit``, optionally with ARMA parameters already estimated.
++
++        ``parameters``, laid out as in ``_extract_arma_params``, must have been
++        estimated on this ``y`` differenced ``d`` times, with no exogenous
++        variables. If None they are estimated here.
++        """
+         self._series = np.array(y.squeeze(), dtype=np.float64)
+@@ -152,12 +165,12 @@ class ARIMA(BaseForecaster, IterativeForecastingMixin):
+         self._differenced_series = np.diff(series_for_arima, n=self.d)
+-        s = 0.1 / (np.sum(self._model) + 1)  # Randomise
+-        # Nelder Mead returns the parameters in a single array
+-        self._parameters, self.aic_ = nelder_mead(
+-            0,
+-            np.sum(self._model[:3]),
+-            self._differenced_series,
+-            self._model,
+-            max_iter=self.iterations,
+-            simplex_init=s,
+-        )
++        if parameters is None:
++            s = 0.1 / (np.sum(self._model) + 1)
++            self._parameters, self.aic_ = _fit_arima_parameters(
++                self._differenced_series,
++                self._model,
++                max_iter=self.iterations,
++                simplex_init=s,
++            )
++        else:
++            self._parameters = np.asarray(parameters, dtype=np.float64)
+         #
+@@ -381,2 +394,11 @@ class AutoARIMA(BaseForecaster, IterativeForecastingMixin):
+ 
++    Notes
++    -----
++    The order is selected on ``y`` alone. Without exogenous variables the final
++    model keeps the parameters of the selected candidate, so
++    ``final_model_.aic_`` equals ``fit_aic_``. With exogenous variables the
++    selected order is refitted by :class:`ARIMA` on the residuals of a
++    regression of ``y`` on them, so ``final_model_.aic_`` differs from
++    ``fit_aic_`` and the refit is not checked for near unit roots.
++
+     References
+@@ -394,3 +416,3 @@ class AutoARIMA(BaseForecaster, IterativeForecastingMixin):
+     >>> forecaster.forecast(y)
+-    481.87157356139943
++    432.1737591310444
+     """
+@@ -436,3 +458,12 @@ class AutoARIMA(BaseForecaster, IterativeForecastingMixin):
+         # selected order past the configured maximum (e.g. max_d=0 -> d_=1).
+-        while not kpss_test(differenced_series)[1] and self.d_ < self.max_d:
++        # KPSS with trunc(3 sqrt(n) / 13) lags, as R's forecast::ndiffs and
++        # statsforecast. kpss_test's default of sqrt(n) lags inflates the
++        # long-run variance, so trending series were often left undifferenced.
++        while (
++            not kpss_test(
++                differenced_series,
++                lags=int(3 * np.sqrt(len(differenced_series)) / 13),
++            )[1]
++            and self.d_ < self.max_d
++        ):
+             differenced_series = np.diff(differenced_series, n=1)
+@@ -451,3 +482,3 @@ class AutoARIMA(BaseForecaster, IterativeForecastingMixin):
+             model,
+-            _,
++            parameters,
+             self.fit_aic_,
+@@ -461,3 +492,17 @@ class AutoARIMA(BaseForecaster, IterativeForecastingMixin):
+         self.final_model_ = ARIMA(self.p_, self.d_, self.q_, self.constant_term_)
+-        self.final_model_.fit(y, exog=exog)
++        if exog is None:
++            # Keep the parameters found in the search rather than refitting, so
++            # the final model is the one that was scored and checked for near
++            # unit roots. The search did not use exog, so refit when it is given.
++            # This mirrors BaseForecaster.fit (and its fit timer) for the final
++            # model: keep in step if fit records anything else.
++            start = time.perf_counter()
++            self.final_model_._fit_with_parameters(y, parameters=parameters)
++            self.final_model_.fit_time_millis_ = int(
++                (time.perf_counter() - start) * 1000
++            )
++            self.final_model_.metadata_ = dict(self.metadata_)
++            self.final_model_.is_fitted = True
++        else:
++            self.final_model_.fit(y, exog=exog)
+         self.forecast_ = self.final_model_.forecast_
+@@ -537,12 +582,4 @@ class AutoARIMA(BaseForecaster, IterativeForecastingMixin):
+ 
+-@njit(cache=True, fastmath=True)
+-def _aic(residuals, num_params):
+-    """Calculate the log-likelihood of a model."""
+-    variance = np.mean(residuals**2)
+-    likelihood = len(residuals) * (np.log(2 * np.pi) + np.log(variance) + 1)
+-    return likelihood + 2 * num_params
+-
+-
+ # Define the ARIMA(p, d, q) likelihood function
+-@njit(cache=True, fastmath=True)
++@njit(cache=True, fastmath={"contract"})
+ def _arima_model(params, data, model):
+@@ -564,6 +601,7 @@ def _arima_model(params, data, model):
+             residuals[t] = data[t] - fitted_values[t]
+-    return _aic(residuals, len(params)), residuals, fitted_values
++    aic = _arima_css_aic(residuals, max(model[1], model[2]), len(params))
++    return aic, residuals, fitted_values
+ 
+ 
+-@njit(cache=True, fastmath=True)
++@njit(cache=True, fastmath={"contract"})
+ def _in_sample_forecast(data, model, t, formatted_params, residuals):
+@@ -585,3 +623,39 @@ def _in_sample_forecast(data, model, t, formatted_params, residuals):
+ 
+-@njit(cache=True, fastmath=True)
++@njit(cache=True, fastmath={"contract"})
++def _roots_clear_of_unit_circle(params, model, margin=1.01):
++    """Check that all AR and MA roots have modulus greater than ``margin``.
++
++    The roots of ``1 - sum(a_i z^i)`` all lie outside radius ``margin`` exactly
++    when ``1 - sum(a_i margin^i w^i)`` is stationary in ``w``.
++    """
++    formatted = _extract_arma_params(params, model)
++    p, q = model[1], model[2]
++    ar = np.empty(p)
++    for i in range(p):
++        ar[i] = formatted[1, i] * margin ** (i + 1)
++    ma = np.empty(q)
++    for i in range(q):
++        ma[i] = -formatted[2, i] * margin ** (i + 1)
++    return _is_stationary_ar(ar) and _is_stationary_ar(ma)
++
++
++@njit(cache=True, fastmath={"contract"})
++def _fit_candidate(differenced_data, model, max_iter):
++    """Fit one AutoARIMA candidate, rejecting near unit roots.
++
++    As in R's forecast::auto.arima, a fit with an AR or MA root within 1.01 of
++    the unit circle scores ``inf``. Such fits typically have near-cancelling AR
++    and MA roots and are not identified, but a better optimiser finds them and
++    their AIC looks deceptively good.
++    """
++    s = 0.1 / (np.sum(model) + 1)
++    points, aic = _fit_arima_parameters(
++        differenced_data, model, max_iter=max_iter, simplex_init=s
++    )
++    if not _roots_clear_of_unit_circle(points, model):
++        aic = np.inf
++    return points, aic
++
++
++@njit(cache=True, fastmath={"contract"})
+ def _auto_arima(
+@@ -602,11 +676,3 @@ def _auto_arima(
+     for model in initial_model_parameters:
+-        s = 0.1 / (np.sum(model) + 1)
+-        points, aic = nelder_mead(
+-            loss_id,
+-            np.sum(model[:num_model_params]),
+-            differenced_data,
+-            model,
+-            max_iter=200,
+-            simplex_init=s,
+-        )
++        points, aic = _fit_candidate(differenced_data, model, 200)
+         if (aic < best_score) or (best_score == -1):
+@@ -616,25 +682,33 @@ def _auto_arima(
+ 
++    # Neighbours of (p, q): one order changed by one, or both, as in R's
++    # auto.arima. With single moves only, swapping an MA term for an AR term,
++    # e.g. (0, 0, 1) -> (1, 0, 0), needed two steps through a possibly worse
++    # model, and the search could stop short.
++    moves = np.array(
++        [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [-1, 1], [1, -1], [1, 1]]
++    )
+     while True:
++        # first improvement: move to the first better neighbour and search
++        # again from there, as R's auto.arima does
+         better_model = False
+-        for param_no in range(1, num_model_params):
+-            for adjustment in [-1, 1]:
+-                if (best_model[param_no] + adjustment) < 0 or (
+-                    best_model[param_no] + adjustment
+-                ) > parameter_limits[param_no - 1]:
+-                    continue
+-                model = best_model.copy()
+-                model[param_no] += adjustment
+-                for constant_term in [0, 1]:
+-                    model[0] = constant_term
+-                    points, aic = nelder_mead(
+-                        loss_id,
+-                        np.sum(model[:num_model_params]),
+-                        differenced_data,
+-                        model,
+-                    )
+-                    if aic < best_score:
+-                        best_model = model.copy()
+-                        best_points = points
+-                        best_score = aic
+-                        better_model = True
++        centre = best_model.copy()
++        for m in range(len(moves)):
++            p = centre[1] + moves[m, 0]
++            q = centre[2] + moves[m, 1]
++            if p < 0 or q < 0 or p > parameter_limits[0] or q > parameter_limits[1]:
++                continue
++            model = centre.copy()
++            model[1] = p
++            model[2] = q
++            for constant_term in [0, 1]:
++                model[0] = constant_term
++                points, aic = _fit_candidate(differenced_data, model, 500)
++                if aic < best_score:
++                    best_model = model.copy()
++                    best_points = points
++                    best_score = aic
++                    better_model = True
++                    break
++            if better_model:
++                break
+         if not better_model:
+diff --git a/aeon/forecasting/stats/_ets.py b/aeon/forecasting/stats/_ets.py
+index dd080c63d..71665e423 100644
+--- a/aeon/forecasting/stats/_ets.py
++++ b/aeon/forecasting/stats/_ets.py
+@@ -21,3 +21,3 @@ from aeon.forecasting.utils._loss_functions import (
+ )
+-from aeon.forecasting.utils._nelder_mead import nelder_mead
++from aeon.forecasting.utils._nelder_mead import _fit_ets_parameters
+ from aeon.forecasting.utils._seasonality import calc_seasonal_period
+@@ -39,3 +39,3 @@ class ETS(BaseForecaster, IterativeForecastingMixin):
+     error_type : string or int, default=1
+-        Type of error model: 'additive' (0) or 'multiplicative' (1)
++        Type of error model: 'additive' (1) or 'multiplicative' (2)
+     trend_type : string, int or None, default=0
+@@ -46,10 +46,10 @@ class ETS(BaseForecaster, IterativeForecastingMixin):
+         Number of time points in a seasonal cycle.
+-    alpha : float, default=0.1
+-        Level smoothing parameter.
+-    beta : float, default=0.01
+-        Trend smoothing parameter.
+-    gamma : float, default=0.01
+-        Seasonal smoothing parameter.
+-    phi : float, default=0.99
+-        Trend damping parameter (used only for damped trend models).
++    iterations : int, default=200
++        Maximum number of Nelder-Mead iterations per optimisation run. The
++        smoothing parameters are fitted with three runs from different starting
++        points, keeping the best.
++    damped_trend : bool, default=True
++        If True, a trend is damped and the damping parameter ``phi`` is estimated.
++        If False, the trend is undamped (``phi`` fixed at 1). Ignored when there
++        is no trend.
+ 
+@@ -94,3 +94,3 @@ class ETS(BaseForecaster, IterativeForecastingMixin):
+     >>> forecaster.forecast(y)
+-    403.0835274629169
++    407.0178847629523
+     """
+@@ -108,2 +108,3 @@ class ETS(BaseForecaster, IterativeForecastingMixin):
+         iterations: int = 200,
++        damped_trend: bool = True,
+     ):
+@@ -118,2 +119,3 @@ class ETS(BaseForecaster, IterativeForecastingMixin):
+         self.iterations = iterations
++        self.damped_trend = damped_trend
+         self.n_timepoints_ = 0
+@@ -177,2 +179,3 @@ class ETS(BaseForecaster, IterativeForecastingMixin):
+                 self._seasonal_period,
++                1 if self.damped_trend else 0,
+             ],
+@@ -181,8 +184,4 @@ class ETS(BaseForecaster, IterativeForecastingMixin):
+         data = np.asarray(y.squeeze(), dtype=np.float64)
+-        self.parameters_, self.aic_ = nelder_mead(
+-            1,
+-            1 + 2 * (self._trend_type != 0) + (self._seasonality_type != 0),
+-            data,
+-            self._model,
+-            max_iter=self.iterations,
++        self.parameters_, self.aic_ = _fit_ets_parameters(
++            data, self._model, max_iter=self.iterations
+         )
+@@ -366,6 +365,6 @@ class AutoETS(BaseForecaster, IterativeForecastingMixin):
+     An implementation of the exponential smoothing statistics forecasting algorithm.
+-    Chooses between additive and multiplicative error models, None and additive trend,
+-    and None, additive and multiplicative seasonality [1]_. Multiplicative trend is
+-    supported by :class:`ETS`, but is excluded from the automatic search by default
+-    because it is numerically fragile.
++    Chooses between additive and multiplicative error models, None and additive
++    (damped or undamped) trend, and None, additive and multiplicative seasonality
++    [1]_. Multiplicative trend is supported by :class:`ETS`, but is excluded from
++    the automatic search by default because it is numerically fragile.
+ 
+@@ -385,2 +384,27 @@ class AutoETS(BaseForecaster, IterativeForecastingMixin):
+         Whether to include multiplicative trend models in the automatic model search.
++    damped_trend : bool or None, default=None
++        Which trend models to search. ``None`` considers both damped and undamped
++        trends, ``True`` only damped trends and ``False`` only undamped trends.
++    restrict : bool, default=True
++        If True, leave out models with additive errors and multiplicative
++        seasonality or a multiplicative trend, as R's ``forecast::ets`` does by
++        default. Their state equations divide by the level (and trend), so a
++        series whose level approaches zero can produce an exploding seasonal
++        state and forecasts many orders of magnitude too large, without the AIC
++        showing it [2]_.
++
++    Attributes
++    ----------
++    error_type_ : int
++        Selected error type: additive (1) or multiplicative (2).
++    trend_type_ : int
++        Selected trend type: none (0), additive (1) or multiplicative (2).
++    seasonality_type_ : int
++        Selected seasonality type: none (0), additive (1) or multiplicative (2).
++    seasonal_period_ : int
++        Seasonal period of the selected model, 1 if non-seasonal.
++    damped_trend_ : bool
++        Whether the selected trend is damped. False if there is no trend.
++    wrapped_model_ : ETS
++        The fitted :class:`ETS` model with the selected configuration.
+ 
+@@ -390,2 +414,4 @@ class AutoETS(BaseForecaster, IterativeForecastingMixin):
+         Forecasting: Principles and Practice. Melbourne, Australia: OTexts, 2014.
++    .. [2] R. J. Hyndman and G. Athanasopoulos, Forecasting: Principles and
++        Practice, 2nd edition, Section 7.7. OTexts, 2018.
+ 
+@@ -408,2 +434,4 @@ class AutoETS(BaseForecaster, IterativeForecastingMixin):
+         allow_multiplicative_trend: bool = False,
++        damped_trend: bool | None = None,
++        restrict: bool = True,
+     ):
+@@ -411,2 +439,4 @@ class AutoETS(BaseForecaster, IterativeForecastingMixin):
+         self.allow_multiplicative_trend = allow_multiplicative_trend
++        self.damped_trend = damped_trend
++        self.restrict = restrict
+         self.error_type_ = 0
+@@ -415,2 +445,3 @@ class AutoETS(BaseForecaster, IterativeForecastingMixin):
+         self.seasonal_period_ = 0
++        self.damped_trend_ = False
+         self.wrapped_model_ = None
+@@ -447,2 +478,6 @@ class AutoETS(BaseForecaster, IterativeForecastingMixin):
+             require_seasonality = True
++        if self.damped_trend is None:
++            damped_option = -1
++        else:
++            damped_option = 1 if self.damped_trend else 0
+         best_model = auto_ets(
+@@ -452,2 +487,4 @@ class AutoETS(BaseForecaster, IterativeForecastingMixin):
+             require_seasonality,
++            damped_option,
++            self.restrict,
+         )
+@@ -457,2 +494,3 @@ class AutoETS(BaseForecaster, IterativeForecastingMixin):
+         self.seasonal_period_ = int(best_model[3])
++        self.damped_trend_ = self.trend_type_ != 0 and bool(best_model[4])
+         self.wrapped_model_ = ETS(
+@@ -462,2 +500,3 @@ class AutoETS(BaseForecaster, IterativeForecastingMixin):
+             self.seasonal_period_,
++            damped_trend=self.damped_trend_,
+         )
+@@ -516,3 +555,3 @@ class AutoETS(BaseForecaster, IterativeForecastingMixin):
+ 
+-@njit(fastmath=True, cache=True)
++@njit(cache=True, fastmath={"contract"})
+ def auto_ets(
+@@ -522,4 +561,12 @@ def auto_ets(
+     require_seasonality=False,
++    damped_option=-1,
++    restrict=True,
+ ):
+-    """Calculate model parameters based on the internal nelder-mead implementation."""
++    """Select an ETS model by AIC, fitting each candidate with Nelder-Mead.
++
++    ``damped_option`` restricts trend candidates: -1 tries damped and undamped
++    trends, 1 only damped and 0 only undamped. ``restrict`` leaves out
++    additive error models with multiplicative seasonality or trend. Returns
++    ``[error, trend, seasonality, period, damped]``.
++    """
+     if seasonal_period < 1:
+@@ -537,4 +584,4 @@ def auto_ets(
+             break
+-    model = np.empty(4, dtype=np.int32)
+-    best_model = np.empty(4, dtype=np.int32)
++    model = np.empty(5, dtype=np.int32)
++    best_model = np.empty(5, dtype=np.int32)
+     best_model[0] = 1
+@@ -543,3 +590,4 @@ def auto_ets(
+     best_model[3] = 1
+-    best_seasonal_model = np.empty(4, dtype=np.int32)
++    best_model[4] = 0
++    best_seasonal_model = np.empty(5, dtype=np.int32)
+     best_aic = np.inf
+@@ -553,18 +601,30 @@ def auto_ets(
+                 continue
+-            k_base = 1 + (2 if (trend_type != 0) else 0)
+-            for seasonality_type in range(0, s_max):
+-                if seasonality_type == 2 and not all_pos:
++            for damped in range(0, 2):
++                if trend_type == 0:
++                    # without a trend, damping is irrelevant: one candidate
++                    if damped == 1:
++                        continue
++                elif damped_option != -1 and damped != damped_option:
+                     continue
+-                model[0] = error_type
+-                model[1] = trend_type
+-                model[2] = seasonality_type
+-                model[3] = seasonal_period if (seasonality_type != 0) else 1
+-                k = k_base + (1 if seasonality_type != 0 else 0)
+-                _, aic = nelder_mead(1, k, data, model)
+-                if aic < best_aic:
+-                    best_aic = aic
+-                    best_model[:] = model
+-                if seasonality_type != 0 and aic < best_seasonal_aic:
+-                    best_seasonal_aic = aic
+-                    best_seasonal_model[:] = model
++                for seasonality_type in range(0, s_max):
++                    if seasonality_type == 2 and not all_pos:
++                        continue
++                    if (
++                        restrict
++                        and error_type == 1
++                        and (seasonality_type == 2 or trend_type == 2)
++                    ):
++                        continue
++                    model[0] = error_type
++                    model[1] = trend_type
++                    model[2] = seasonality_type
++                    model[3] = seasonal_period if (seasonality_type != 0) else 1
++                    model[4] = damped
++                    _, aic = _fit_ets_parameters(data, model, max_iter=500)
++                    if aic < best_aic:
++                        best_aic = aic
++                        best_model[:] = model
++                    if seasonality_type != 0 and aic < best_seasonal_aic:
++                        best_seasonal_aic = aic
++                        best_seasonal_model[:] = model
+     if require_seasonality and seasonal_enabled and best_seasonal_aic < np.inf:
+diff --git a/aeon/forecasting/stats/tests/test_arima.py b/aeon/forecasting/stats/tests/test_arima.py
+index 5b7768a29..b91854450 100644
+--- a/aeon/forecasting/stats/tests/test_arima.py
++++ b/aeon/forecasting/stats/tests/test_arima.py
+@@ -475 +475,293 @@ def test_auto_arima_zero_order_limits():
+     assert f.q_ == 0
++
++
++@pytest.mark.parametrize("start", [0, 1, 3])
++def test_arima_css_aic_uses_full_length(start):
++    """The AIC counts every observation, however many are conditioned on."""
++    from aeon.forecasting.utils._loss_functions import _arima_css_aic
++
++    n, e, k = 50, 0.7, 3
++    residuals = np.full(n, e)
++    residuals[:start] = 0.0
++    expected = n * (np.log(2 * np.pi) + np.log(e**2) + 1) + 2 * k
++    assert np.isclose(_arima_css_aic(residuals, start, k), expected)
++
++
++@pytest.mark.parametrize("p, d, q, use_constant", [(1, 0, 1, True), (2, 1, 1, False)])
++def test_arima_aic_matches_objective(p, d, q, use_constant):
++    """The reported aic_ is the objective minimised during fitting."""
++    from aeon.forecasting.utils._loss_functions import _arima_fit
++
++    f = ARIMA(p=p, d=d, q=q, use_constant=use_constant).fit(y)
++    model = np.array([int(use_constant), p, q], dtype=np.int32)
++    assert np.isclose(f.aic_, _arima_fit(f._parameters, np.diff(y, n=d), model))
++
++
++def test_auto_arima_white_noise_selects_order_zero():
++    """AutoARIMA should usually select ARIMA(0,0,0) for white noise.
++
++    Scoring each model on only the observations it did not condition on
++    favoured larger orders, and white noise was almost never identified.
++    """
++    rng = np.random.default_rng(0)
++    orders = []
++    for _ in range(20):
++        f = AutoARIMA(max_p=3, max_d=2, max_q=2).fit(10.0 + rng.normal(0, 1, 300))
++        orders.append((f.p_, f.d_, f.q_))
++    assert orders.count((0, 0, 0)) >= 10
++
++
++def _simulate_arma(phi, theta, mean, n, seed, sigma=1.0, burn_in=200):
++    """ARMA series with the given mean, by direct recursion."""
++    rng = np.random.default_rng(seed)
++    e = rng.normal(0.0, sigma, n + burn_in)
++    z = np.zeros(n + burn_in)
++    p, q = len(phi), len(theta)
++    for t in range(n + burn_in):
++        z[t] = e[t]
++        for i in range(p):
++            if t - i - 1 >= 0:
++                z[t] += phi[i] * z[t - i - 1]
++        for j in range(q):
++            if t - j - 1 >= 0:
++                z[t] += theta[j] * e[t - j - 1]
++    return z[burn_in:] + mean
++
++
++@pytest.mark.parametrize(
++    "phi, theta, seed",
++    [((0.7,), (0.4,), 2), ((0.5, -0.3), (), 0), ((0.5, -0.3), (), 1)],
++)
++def test_arima_constant_reaches_optimum(phi, theta, seed):
++    """With a constant far from zero, the fit must reach the CSS optimum.
++
++    Previously the constant started near zero with a tiny simplex step, so on a
++    series with mean 100 Nelder-Mead stopped at its iteration limit well short
++    of the optimum. Compare against scipy's Nelder-Mead started from the true
++    parameters, which converges to the optimum on these series.
++    """
++    from scipy.optimize import minimize
++
++    from aeon.forecasting.utils._loss_functions import _arima_fit
++
++    p, q = len(phi), len(theta)
++    data = _simulate_arma(phi, theta, mean=100.0, n=500, seed=seed)
++    f = ARIMA(p=p, d=0, q=q, use_constant=True).fit(data)
++    model = np.array([1, p, q], dtype=np.int32)
++    aeon_loss = _arima_fit(f._parameters, data, model)
++
++    x0 = np.r_[100.0 * (1 - np.sum(phi)), phi, theta]
++    ref = minimize(
++        lambda x: _arima_fit(np.asarray(x, dtype=np.float64), data, model),
++        x0,
++        method="Nelder-Mead",
++        options={"maxiter": 20000, "xatol": 1e-8, "fatol": 1e-8, "adaptive": True},
++    )
++    assert aeon_loss <= ref.fun + 0.1
++    assert abs(f.c_ / (1 - np.sum(f.phi_)) - 100.0) < 1.0
++
++
++def test_init_arima_simplex_constant_starts_at_mean():
++    """The constant column of the ARIMA starting simplex is on the data scale."""
++    from aeon.forecasting.utils._nelder_mead import _init_arima_simplex
++
++    data = np.array([98.0, 101.0, 100.0, 103.0, 99.0, 99.0])
++    model = np.array([1, 1, 1], dtype=np.int32)
++    points = np.empty((4, 3))
++    _init_arima_simplex(points, data, model, 0.1)
++    assert np.allclose(points[:, 0][[0, 2, 3]], 100.0)
++    assert points[1, 0] > points[0, 0]
++    # AR/MA coefficients keep the generic starting values
++    assert np.allclose(points[0, 1:], 0.1)
++    assert np.isclose(points[2, 1], 0.12) and np.isclose(points[3, 2], 0.12)
++
++    no_constant = np.array([0, 1, 1], dtype=np.int32)
++    points = np.empty((3, 2))
++    _init_arima_simplex(points, data, no_constant, 0.1)
++    assert np.allclose(points, [[0.1, 0.1], [0.12, 0.1], [0.1, 0.12]])
++
++
++def test_is_stationary_ar_matches_roots():
++    """The step-down stationarity test agrees with the polynomial roots."""
++    from aeon.forecasting.utils._loss_functions import _is_stationary_ar
++
++    rng = np.random.default_rng(0)
++    for _ in range(2000):
++        coefs = rng.uniform(-2, 2, rng.integers(1, 5))
++        roots = np.roots(np.r_[1.0, -coefs][::-1])
++        assert _is_stationary_ar(coefs) == bool(np.all(np.abs(roots) > 1))
++    assert _is_stationary_ar(np.zeros(0))
++
++
++@pytest.mark.parametrize(
++    "params, model",
++    [
++        (np.array([1.0, 1.2]), np.array([1, 1, 0])),  # explosive AR(1)
++        (np.array([0.5, 0.6]), np.array([0, 2, 0])),  # AR(2) unit circle crossed
++        (np.array([1.0, -1.1]), np.array([1, 0, 1])),  # non-invertible MA(1)
++    ],
++)
++def test_arima_fit_rejects_non_stationary_or_non_invertible(params, model):
++    """The ARIMA loss is infinite outside the stationary, invertible region."""
++    from aeon.forecasting.utils._loss_functions import _arima_fit
++
++    data = _simulate_arma((0.5,), (), mean=1.0, n=100, seed=0)
++    assert np.isinf(_arima_fit(params, data, model.astype(np.int32)))
++
++
++def test_hannan_rissanen_estimates():
++    """Hannan-Rissanen recovers the coefficients of a long ARMA series."""
++    from aeon.forecasting.utils._nelder_mead import _hannan_rissanen
++
++    data = _simulate_arma((0.7,), (0.4,), mean=100.0, n=5000, seed=0)
++    c, phi, theta = _hannan_rissanen(data, np.array([1, 1, 1], dtype=np.int32))
++    assert abs(phi - 0.7) < 0.05 and abs(theta - 0.4) < 0.05
++    assert abs(c / (1 - phi) - 100.0) < 1.0
++    # pure AR: the least squares fit
++    data = _simulate_arma((0.5, -0.3), (), mean=0.0, n=2000, seed=1)
++    est = _hannan_rissanen(data, np.array([0, 2, 0], dtype=np.int32))
++    X = np.column_stack([data[1:-1], data[:-2]])
++    assert np.allclose(est, np.linalg.lstsq(X, data[2:], rcond=None)[0])
++    # too short for the regressions
++    est = _hannan_rissanen(data[:6], np.array([1, 2, 2], dtype=np.int32))
++    assert np.all(np.isnan(est))
++
++
++@pytest.mark.parametrize("seed, p, q", [(19, 3, 2), (9, 3, 2), (1, 2, 2)])
++def test_fit_arima_parameters_improves_on_single_run(seed, p, q):
++    """On these series the extra starts find a clearly better fit.
++
++    A single run from the series mean stops 35 to 116 AIC above the multi-start
++    result with the same iteration budget per run, so an implementation that
++    only made the first run would fail.
++    """
++    from aeon.forecasting.utils._nelder_mead import (
++        _fit_arima_parameters,
++        _init_arima_simplex,
++        _nelder_mead_from_simplex,
++    )
++
++    data = _simulate_arma((0.6,), (0.3,), mean=50.0, n=300, seed=seed)
++    model = np.array([1, p, q], dtype=np.int32)
++    k = 1 + p + q
++    s = 0.1 / (k + 1)
++    points = np.empty((k + 1, k))
++    _init_arima_simplex(points, data, model, s)
++    _, single = _nelder_mead_from_simplex(0, points, data, model, 1e-6, 200)
++    _, multi = _fit_arima_parameters(data, model, max_iter=200, simplex_init=s)
++    assert multi < single - 10
++
++
++@pytest.mark.parametrize("seed, n", [(20, 100), (22, 300), (45, 300)])
++def test_auto_arima_final_model_retains_selected_score(seed, n):
++    """The final model keeps the AIC from the selected candidate.
++
++    Refitting the selected order with fewer iterations gave a final model up to
++    3.6 AIC worse than ``fit_aic_`` on these series.
++    """
++    y = _simulate_arma((0.6,), (0.3,), mean=10.0, n=n, seed=seed)
++    forecaster = AutoARIMA().fit(y)
++    assert np.isfinite(forecaster.fit_aic_)
++    assert forecaster.final_model_.aic_ == pytest.approx(forecaster.fit_aic_)
++    assert isinstance(forecaster.final_model_.fit_time_millis_, int)
++    assert forecaster.final_model_.fit_time_millis_ >= 0
++    assert forecaster.final_model_.metadata_ == forecaster.metadata_
++    assert forecaster.final_model_.metadata_ is not forecaster.metadata_
++    assert np.isfinite(forecaster.final_model_.predict(y))
++
++
++def test_arima_airline_fit_is_invertible():
++    """Fitted coefficients are stationary and invertible on the airline data.
++
++    Without the constraint the ARIMA(3,1,2) fit had an MA root inside the unit
++    circle, where the conditional sum of squares is spuriously small.
++    """
++    from aeon.datasets import load_airline
++    from aeon.forecasting.utils._loss_functions import _is_stationary_ar
++
++    f = ARIMA(p=3, d=1, q=2, use_constant=True).fit(load_airline())
++    assert _is_stationary_ar(np.asarray(f.phi_))
++    assert _is_stationary_ar(-np.asarray(f.theta_))
++
++
++@pytest.mark.parametrize(
++    "params, model, expected",
++    [
++        (np.array([1 / 1.5]), np.array([0, 1, 0]), True),  # AR root at 1.5
++        (np.array([1 / 1.005]), np.array([0, 1, 0]), False),  # AR root at 1.005
++        (np.array([5.0, -1 / 1.005]), np.array([1, 0, 1]), False),  # MA root 1.005
++        (np.array([5.0, 0.3, -0.2]), np.array([1, 1, 1]), True),
++        (np.array([1.0]), np.array([1, 0, 0]), True),  # no roots
++    ],
++)
++def test_roots_clear_of_unit_circle(params, model, expected):
++    """AutoARIMA rejects candidates with a root within 1.01 of the unit circle."""
++    from aeon.forecasting.stats._arima import _roots_clear_of_unit_circle
++
++    assert _roots_clear_of_unit_circle(params, model.astype(np.int32)) == expected
++
++
++def test_fit_arima_parameters_short_series_skips_hannan_rissanen():
++    """A series too short for Hannan-Rissanen still gets a finite fit."""
++    from aeon.forecasting.utils._nelder_mead import (
++        _fit_arima_parameters,
++        _hannan_rissanen,
++    )
++
++    data = y[:8].copy()
++    model = np.array([1, 2, 2], dtype=np.int32)
++    assert np.all(np.isnan(_hannan_rissanen(data, model)))
++    params, aic = _fit_arima_parameters(data, model, max_iter=200, simplex_init=0.02)
++    assert np.isfinite(aic)
++    assert np.all(np.isfinite(params))
++
++
++def test_is_stationary_ar_rejects_nan():
++    """NaN coefficients are never treated as stationary."""
++    from aeon.forecasting.utils._loss_functions import _is_stationary_ar
++
++    assert not _is_stationary_ar(np.array([np.nan]))
++    assert not _is_stationary_ar(np.array([0.2, np.nan]))
++
++
++def test_auto_arima_rejects_near_unit_root_candidates():
++    """Candidates with a root near the unit circle are never selected.
++
++    Without differencing, an AR(1) fitted to a random walk has its root just
++    outside the unit circle and must score inf.
++    """
++    from aeon.forecasting.stats._arima import (
++        _fit_candidate,
++        _roots_clear_of_unit_circle,
++    )
++
++    walk = np.cumsum(np.random.default_rng(0).normal(0, 1, 500)) + 100.0
++    params, aic = _fit_candidate(walk, np.array([1, 1, 0], dtype=np.int32), 500)
++    assert np.isinf(aic)
++    f = AutoARIMA(max_d=0).fit(walk)
++    model = np.array([int(f.constant_term_), f.p_, f.q_], dtype=np.int32)
++    assert _roots_clear_of_unit_circle(f.final_model_._parameters, model)
++
++
++@pytest.mark.parametrize("seed", [9, 28])
++def test_auto_arima_stepwise_moves_p_and_q_together(seed):
++    """The stepwise search reaches ARMA(1,1) by changing p and q together.
++
++    Changing one order at a time, the search stopped at ARIMA(2,0,0) (seed 9)
++    and ARIMA(2,0,2) (seed 28) on these series.
++    """
++    y = _simulate_arma((0.6,), (0.3,), mean=10.0, n=500, seed=seed)
++    f = AutoARIMA().fit(y)
++    assert (f.p_, f.d_, f.q_) == (1, 0, 1)
++
++
++def test_auto_arima_differences_short_trending_series():
++    """KPSS uses trunc(3 sqrt(n) / 13) lags, so a short drifting walk is differenced.
++
++    With sqrt(n) lags the long-run variance was overestimated and this series
++    of length 40 was left undifferenced.
++    """
++    rng = np.random.default_rng(0)
++    for _ in range(19):
++        y = np.cumsum(0.5 + rng.normal(0, 1, 40)) + 100
++    assert AutoARIMA().fit(y).d_ == 1
+diff --git a/aeon/forecasting/stats/tests/test_ets.py b/aeon/forecasting/stats/tests/test_ets.py
+index 31d4abbb1..92e3bc0c9 100644
+--- a/aeon/forecasting/stats/tests/test_ets.py
++++ b/aeon/forecasting/stats/tests/test_ets.py
+@@ -18,3 +18,3 @@ from aeon.forecasting.stats._ets import ETS, AutoETS, _validate_parameter
+             ),
+-            11.900326351628069,
++            12.568700760318595,
+         ),
+@@ -27,3 +27,3 @@ from aeon.forecasting.stats._ets import ETS, AutoETS, _validate_parameter
+             ),
+-            12.03610521881817,
++            12.284810596773223,
+         ),
+@@ -36,3 +36,3 @@ from aeon.forecasting.stats._ets import ETS, AutoETS, _validate_parameter
+             ),
+-            12.116446361161152,
++            12.411954388022162,
+         ),
+@@ -45,3 +45,3 @@ from aeon.forecasting.stats._ets import ETS, AutoETS, _validate_parameter
+             ),
+-            10.158588233985748,
++            11.66475129911982,
+         ),
+@@ -436 +436,181 @@ def test_auto_ets_negative_data_skips_multiplicative():
+     assert np.isfinite(f.forecast_)
++
++
++def test_ets_initialise_seasonal_additive_states():
++    """Seasonal start: per-step trend, level at the end of the first season."""
++    from aeon.forecasting.utils._loss_functions import _ets_initialise
++
++    t = np.arange(48.0)
++    season = np.array([3.0, -1.0, -4.0, 2.0])
++    y = 10.0 + 0.5 * t + season[t.astype(int) % 4]
++    level, trend, seasonality = _ets_initialise(1, 1, 4, y)
++    assert np.isclose(trend, 0.5)
++    assert np.isclose(level, 10.0 + 0.5 * 3)
++    assert np.allclose(seasonality, season)
++
++
++def test_ets_initialise_seasonal_multiplicative_trend_is_per_step():
++    """A multiplicative trend is the growth factor per step, not per season."""
++    from aeon.forecasting.utils._loss_functions import _ets_initialise
++
++    t = np.arange(48.0)
++    season = np.array([1.1, 0.9, 0.8, 1.2])
++    y = 100.0 * 1.02**t * season[t.astype(int) % 4]
++    level, trend, seasonality = _ets_initialise(2, 2, 4, y)
++    assert np.isclose(trend, 1.02)
++    assert np.isclose(level, 100.0 * 1.02**3, rtol=0.01)
++    assert np.allclose(seasonality, season, rtol=0.01)
++
++
++@pytest.mark.parametrize(
++    "trend_type, y, level, trend",
++    [
++        (1, 5.0 + 2.0 * np.arange(30.0), 5.0, 2.0),
++        (2, 5.0 * 1.1 ** np.arange(30.0), 5.0, 1.1),
++        (0, np.array([7.0, 1.0, 3.0]), 7.0, 0.0),
++    ],
++)
++def test_ets_initialise_non_seasonal(trend_type, y, level, trend):
++    """Non-seasonal trend starts come from a line through the first points."""
++    from aeon.forecasting.utils._loss_functions import _ets_initialise
++
++    lv, tr, seasonality = _ets_initialise(trend_type, 0, 1, y)
++    assert np.isclose(lv, level)
++    assert np.isclose(tr, trend)
++    assert seasonality.shape == (1,)
++
++
++def test_ets_initialise_non_seasonal_multiplicative_trend_non_positive():
++    """Non-positive data gives a neutral multiplicative trend, not NaN."""
++    from aeon.forecasting.utils._loss_functions import _ets_initialise
++
++    level, trend, _ = _ets_initialise(2, 0, 1, np.array([1.0, -1.0, 2.0, 3.0]))
++    assert level == 1.0 and trend == 1.0
++
++
++def test_ets_trending_seasonal_forecast_tracks_trend():
++    """ETS(A,A,A) must follow the trend of a trending seasonal series.
++
++    The initial trend used to be the change over a whole season rather than per
++    step, which left forecasts of a series like this far from the truth.
++    """
++    rng = np.random.default_rng(0)
++    t = np.arange(144.0)
++    y = 50.0 + 0.5 * t + 10.0 * np.sin(2 * np.pi * t / 12) + rng.normal(0, 1, 144)
++    f = ETS("additive", "additive", "additive", 12)
++    pred = f.iterative_forecast(y[:120], prediction_horizon=24)
++    assert np.mean(np.abs(pred - y[120:])) < 2.0
++
++
++def test_ets_damped_trend_option():
++    """damped_trend=False fixes phi at 1 and estimates one fewer parameter."""
++    y = 50.0 + 0.5 * np.arange(60.0) + np.random.default_rng(1).normal(0, 1, 60)
++    damped = ETS("additive", "additive", None, damped_trend=True).fit(y)
++    undamped = ETS("additive", "additive", None, damped_trend=False).fit(y)
++    assert len(damped.parameters_) == 3
++    assert len(undamped.parameters_) == 2
++    assert undamped.phi_ == 1.0
++    assert 0.0 < damped.phi_ <= 1.0
++    # damping is irrelevant without a trend
++    no_trend = ETS("additive", None, None, damped_trend=False).fit(y)
++    assert len(no_trend.parameters_) == 1
++
++
++def test_ets_aic_counts_phi_when_damped():
++    """A damped model counts phi in the AIC even when its estimate is 1."""
++    from aeon.forecasting.utils._loss_functions import _ets_fit
++
++    y = 50.0 + 0.5 * np.arange(60.0) + np.random.default_rng(1).normal(0, 1, 60)
++    damped = np.array([1, 1, 0, 1, 1], dtype=np.int32)
++    undamped = np.array([1, 1, 0, 1, 0], dtype=np.int32)
++    aic_damped = _ets_fit(np.array([0.3, 0.05, 1.0]), y, damped)[0]
++    aic_undamped = _ets_fit(np.array([0.3, 0.05]), y, undamped)[0]
++    assert np.isclose(aic_damped - aic_undamped, 2.0)
++
++
++@pytest.mark.parametrize(
++    "model, params, expected, n_params",
++    [
++        ([1, 1, 1, 4], [0.3, 0.1, 0.9, 0.2], (0.3, 0.1, 0.2, 0.9), 4),
++        ([1, 1, 1, 4, 1], [0.3, 0.1, 0.9, 0.2], (0.3, 0.1, 0.2, 0.9), 4),
++        ([1, 1, 1, 4, 0], [0.3, 0.1, 0.2], (0.3, 0.1, 0.2, 1.0), 3),
++        ([1, 1, 0, 1, 0], [0.3, 0.1], (0.3, 0.1, 0.0, 1.0), 2),
++        ([1, 0, 1, 4, 1], [0.3, 0.2], (0.3, 0.0, 0.2, 1.0), 2),
++    ],
++)
++def test_extract_ets_params_layout(model, params, expected, n_params):
++    """Parameter layout with and without the damped flag."""
++    from aeon.forecasting.utils._extract_paras import (
++        _ets_num_params,
++        _extract_ets_params,
++    )
++
++    model = np.array(model, dtype=np.int32)
++    assert _ets_num_params(model) == n_params
++    assert np.allclose(_extract_ets_params(np.array(params), model), expected)
++
++
++@pytest.mark.parametrize("damped_trend", [None, True, False])
++def test_auto_ets_damped_trend_option(damped_trend):
++    """AutoETS honours damped_trend and reports the selection consistently."""
++    y = 50.0 + 0.5 * np.arange(80.0) + np.random.default_rng(2).normal(0, 1, 80)
++    f = AutoETS(damped_trend=damped_trend).fit(y)
++    assert f.trend_type_ != 0
++    assert isinstance(f.damped_trend_, bool)
++    assert f.wrapped_model_.damped_trend == f.damped_trend_
++    if damped_trend is not None:
++        assert f.damped_trend_ == damped_trend
++    if not f.damped_trend_:
++        assert f.wrapped_model_.phi_ == 1.0
++
++
++# Quarterly M4 series Q5018 (training part): the level collapses from about
++# 6000 to 400 in the last six observations.
++M4_Q5018 = np.array(
++    [
++        1660.0, 2880.0, 2970.0, 2680.0, 2570.0, 3350.0, 4090.0, 3170.0, 3880.0,
++        5610.0, 4590.0, 5970.0, 5800.0, 8180.0, 6530.0, 5250.0, 5810.0, 8420.0,
++        5070.0, 4190.0, 6050.0, 6180.0, 6060.0, 4900.0, 6400.0, 5080.0, 6490.0,
++        4150.0, 6830.0, 4940.0, 7580.0, 5920.0, 5540.0, 7030.0, 4470.0, 6460.0,
++        4850.0, 5950.0, 5280.0, 4870.0, 5200.0, 7050.0, 7030.0, 3160.0, 2540.0,
++        4430.0, 4350.0, 3300.0, 5830.0, 5620.0, 4880.0, 5910.0, 6600.0, 7350.0,
++        8540.0, 4970.0, 7690.0, 6240.0, 7900.0, 6260.0, 5270.0, 6470.0, 6050.0,
++        3180.0, 380.0, 390.0, 370.0, 450.0, 430.0, 380.0,
++    ]
++)  # fmt: skip
++
++
++def test_auto_ets_restrict_avoids_exploding_forecast():
++    """Additive error with multiplicative seasonality can explode; restrict skips it.
++
++    Unrestricted, AutoETS selects ETS(A,Ad,M) on this series: as the level nears
++    zero one seasonal state reaches ~2e7, invisible to the AIC, and every fourth
++    forecast is ~4.5e9.
++    """
++    loose = AutoETS(seasonal_period=4, restrict=False).fit(M4_Q5018)
++    assert (loose.error_type_, loose.seasonality_type_) == (1, 2)
++    assert np.max(np.abs(loose.iterative_forecast(M4_Q5018, 8))) > 1e8
++
++    f = AutoETS(seasonal_period=4).fit(M4_Q5018)
++    assert not (f.error_type_ == 1 and f.seasonality_type_ == 2)
++    pred = f.iterative_forecast(M4_Q5018, 8)
++    assert np.all(np.isfinite(pred))
++    assert np.max(np.abs(pred)) < 2 * np.max(M4_Q5018)
++
++
++@pytest.mark.parametrize("seed", [1, 8])
++def test_auto_ets_restrict_excludes_additive_error_multiplicative_models(seed):
++    """Restrict removes the additive error models with a multiplicative component.
++
++    Unrestricted, AutoETS picks ETS(A,M,M) (seed 1) or ETS(A,A,M) (seed 8) on
++    these series.
++    """
++    rng = np.random.default_rng(seed)
++    t = np.arange(120.0)
++    y = (50.0 + 0.5 * t) * (1 + 0.2 * np.sin(2 * np.pi * t / 12))
++    y *= 1 + rng.normal(0, 0.02, 120)
++    kwargs = dict(seasonal_period=12, allow_multiplicative_trend=True)
++    loose = AutoETS(restrict=False, **kwargs).fit(y)
++    assert loose.error_type_ == 1 and 2 in (loose.trend_type_, loose.seasonality_type_)
++    f = AutoETS(**kwargs).fit(y)
++    assert f.error_type_ == 2 or 2 not in (f.trend_type_, f.seasonality_type_)
+diff --git a/aeon/forecasting/utils/_extract_paras.py b/aeon/forecasting/utils/_extract_paras.py
+index ad1d3dfa9..f0221bafc 100644
+--- a/aeon/forecasting/utils/_extract_paras.py
++++ b/aeon/forecasting/utils/_extract_paras.py
+@@ -29,4 +29,27 @@ def _extract_arma_params(params, model):
+ 
++@njit(fastmath=True, cache=True)
++def _ets_is_damped(model):
++    """Whether a trend in ``model`` is damped (phi estimated).
++
++    ``model`` is ``[error, trend, seasonality, period]`` with an optional fifth
++    element, 1 for a damped trend and 0 for an undamped one. Four element models
++    are damped, the behaviour before the flag existed.
++    """
++    return len(model) < 5 or model[4] != 0
++
++
++@njit(fastmath=True, cache=True)
++def _ets_num_params(model):
++    """Return the number of smoothing parameters estimated for ``model``."""
++    n = 1
++    if model[1] != 0:
++        n += 2 if _ets_is_damped(model) else 1
++    if model[2] != 0:
++        n += 1
++    return n
++
++
+ @njit(fastmath=True, cache=True)
+ def _extract_ets_params(params, model):
++    """Unpack ``[alpha, (beta, (phi)), (gamma)]`` into alpha, beta, gamma, phi."""
+     trend_type = model[1]
+@@ -34,12 +57,14 @@ def _extract_ets_params(params, model):
+     alpha = params[0]
++    beta = 0.0
++    phi = 1.0
++    gamma = 0.0
++    i = 1
+     if trend_type != 0:
+-        beta = params[1]
+-        phi = params[2]
+-    else:
+-        beta = 0
+-        phi = 1
++        beta = params[i]
++        i += 1
++        if _ets_is_damped(model):
++            phi = params[i]
++            i += 1
+     if seasonality_type != 0:
+-        gamma = params[1 + 2 * (trend_type != 0)]
+-    else:
+-        gamma = 0
++        gamma = params[i]
+     return alpha, beta, gamma, phi
+diff --git a/aeon/forecasting/utils/_loss_functions.py b/aeon/forecasting/utils/_loss_functions.py
+index ef07bfa9b..e838fa105 100644
+--- a/aeon/forecasting/utils/_loss_functions.py
++++ b/aeon/forecasting/utils/_loss_functions.py
+@@ -6,2 +6,3 @@ from numba import njit
+ from aeon.forecasting.utils._extract_paras import (
++    _ets_is_damped,
+     _extract_arma_params,
+@@ -13,6 +14,38 @@ LOG_2PI = 1.8378770664093453
+ 
+-@njit(cache=True, fastmath=True)
++@njit(cache=True, fastmath={"contract"})
++def _is_stationary_ar(coefs):
++    """Check that an AR polynomial has all its roots outside the unit circle.
++
++    The polynomial is ``1 - coefs[0] z - ... - coefs[-1] z^k``. Uses the
++    Levinson-Durbin step-down recursion: the polynomial is stationary
++    if and only if every reflection coefficient has absolute value below one.
++    """
++    a = coefs.copy()
++    for k in range(len(a), 0, -1):
++        r = a[k - 1]
++        denom = 1.0 - r * r
++        # |r| < 1 can still give denom == 0 in floating point
++        if not np.abs(r) < 1.0 or not denom > 0.0:
++            return False
++        if k > 1:
++            prev = np.empty(k - 1)
++            for j in range(k - 1):
++                prev[j] = (a[j] + r * a[k - 2 - j]) / denom
++            a = prev
++    return True
++
++
++@njit(cache=True, fastmath={"contract"})
+ def _arima_fit(params, data, model):
+-    """Calculate the AIC of an ARIMA model given the parameters."""
++    """Calculate the AIC of an ARIMA model given the parameters.
++
++    Returns ``inf`` unless the AR part is stationary and the MA part
++    invertible. Outside that region the conditional sum of squares can be
++    spuriously small, which made larger, non-invertible models look better.
++    """
+     formatted_params = _extract_arma_params(params, model)  # Extract parameters
++    if not _is_stationary_ar(formatted_params[1, : model[1]]):
++        return np.inf
++    if not _is_stationary_ar(-formatted_params[2, : model[2]]):
++        return np.inf
+ 
+@@ -35,4 +68,21 @@ def _arima_fit(params, data, model):
+         residuals[t] = data[t] - y_hat
++    return _arima_css_aic(residuals, max(p, q), len(params))
++
++
++@njit(cache=True, fastmath={"contract"})
++def _arima_css_aic(residuals, start, num_params):
++    """AIC of an ARMA model from its conditional sum of squares residuals.
++
++    The first ``start = max(p, q)`` residuals are conditioned on and not used.
++    The variance is estimated from the remaining residuals, but the Gaussian
++    log likelihood is evaluated over all ``len(residuals)`` observations, so
++    models of different order are compared on the same number of observations.
++    Counting only the ``len(residuals) - start`` observations used made each
++    extra lag lower the AIC by about as much as an extra parameter raises it,
++    so model selection favoured overly large orders.
++    """
++    n = len(residuals)
++    if n <= start:
++        return np.inf
+     sse = 0.0
+-    start = max(p, q)
+     for i in range(start, n):
+@@ -40,5 +90,4 @@ def _arima_fit(params, data, model):
+     variance = sse / (n - start)
+-    likelihood = (n - start) * (LOG_2PI + np.log(variance) + 1.0)
+-    k = len(params)
+-    return likelihood + 2 * k
++    likelihood = n * (LOG_2PI + np.log(variance) + 1.0)
++    return likelihood + 2 * num_params
+ 
+@@ -279,5 +328,6 @@ def _ets_fit(params, data, model):
+         likelihood -= log_fitted_sum
++    # Count phi when it is estimated, even if the estimate is exactly 1.
+     k_ = (
+         seasonal_period * (seasonality_type != 0)
+-        + (1 + (phi != 1)) * (trend_type != 0)
++        + (1 + _ets_is_damped(model)) * (trend_type != 0)
+         + 2
+@@ -304,2 +354,15 @@ def _ets_initialise(trend_type, seasonality_type, seasonal_period, data):
+ 
++    The recursions in ``_ets_fit`` start at observation ``seasonal_period``, so
++    the states describe the series at time ``seasonal_period - 1``. The trend is
++    the change per time step (additive) or the growth factor per time step
++    (multiplicative), following the heuristic in Hyndman et al. [1]_.
++
++    Seasonal models use the first two seasons. The trend is the mean change
++    between corresponding points of the two seasons divided by the period, the
++    mean of the first season is taken as the level at its centre and moved
++    forward to its end, and the seasonal indices are the first season with that
++    trend line removed. Non-seasonal models with a trend use a least squares
++    line through the first ten observations (on the log scale for a
++    multiplicative trend).
++
+     Parameters
+@@ -309,33 +372,68 @@ def _ets_initialise(trend_type, seasonality_type, seasonal_period, data):
+         (should contain at least two full seasons if seasonality is specified)
++
++    References
++    ----------
++    .. [1] R. J. Hyndman, A. B. Koehler, J. K. Ord and R. D. Snyder, Forecasting
++       with Exponential Smoothing: The State Space Approach. Springer, 2008.
+     """
+-    # Initial Level: Mean of the first season
+-    level = np.mean(data[:seasonal_period])
+-    # Initial Trend
+-    if trend_type == 1:
+-        # Average difference between corresponding points in the first two seasons
+-        trend = np.mean(
+-            data[seasonal_period : 2 * seasonal_period] - data[:seasonal_period]
+-        )
+-    elif trend_type == 2:
+-        # Average ratio between corresponding points in the first two seasons
+-        trend = safe_div(
+-            np.mean(data[seasonal_period : 2 * seasonal_period]),
+-            np.mean(data[:seasonal_period]),
+-        )
+-    else:
+-        # No trend
+-        trend = 0
+-    # Initial Seasonality
+-    if seasonality_type == 1:
+-        # Seasonal component is the difference
+-        # from the initial level for each point in the first season
+-        seasonality = data[:seasonal_period] - level
+-    elif seasonality_type == 2:
+-        # Seasonal component is the ratio of each point in the first season
+-        # to the initial level
+-        seasonality = data[:seasonal_period] / level
+-    else:
+-        # No seasonality
+-        seasonality = np.zeros(1, dtype=np.float64)
+-    return level, trend, seasonality
++    m = seasonal_period
++    if m > 1:
++        first_mean = np.mean(data[:m])
++        centre = (m - 1) / 2.0
++        if trend_type == 1:
++            trend = np.mean(data[m : 2 * m] - data[:m]) / m
++        elif trend_type == 2:
++            ratio = safe_div(np.mean(data[m : 2 * m]), first_mean)
++            trend = ratio ** (1.0 / m) if ratio > 0 else 1.0
++        else:
++            trend = 0.0
++        # Trend line through the first season, centred on its mean
++        line = np.empty(m)
++        for i in range(m):
++            if trend_type == 1:
++                line[i] = first_mean + trend * (i - centre)
++            elif trend_type == 2:
++                line[i] = first_mean * trend ** (i - centre)
++            else:
++                line[i] = first_mean
++        level = line[m - 1]
++        if seasonality_type == 1:
++            seasonality = data[:m] - line
++        elif seasonality_type == 2:
++            seasonality = np.empty(m)
++            for i in range(m):
++                seasonality[i] = safe_div(data[i], line[i])
++        else:
++            seasonality = np.zeros(m, dtype=np.float64)
++        return level, trend, seasonality
++
++    seasonality = np.zeros(1, dtype=np.float64)
++    if trend_type == 0:
++        return data[0], 0.0, seasonality
++    k = min(10, len(data))
++    if k < 2:
++        return data[0], 0.0 if trend_type == 1 else 1.0, seasonality
++    use_log = trend_type == 2
++    if use_log:
++        for i in range(k):
++            if data[i] <= 0.0:
++                # A multiplicative trend needs positive data; leave the
++                # invalid state for the validity checks in _ets_fit to reject.
++                return data[0], 1.0, seasonality
++    x_mean = (k - 1) / 2.0
++    y_mean = 0.0
++    for i in range(k):
++        y_mean += np.log(data[i]) if use_log else data[i]
++    y_mean /= k
++    sxy = 0.0
++    sxx = 0.0
++    for i in range(k):
++        yi = np.log(data[i]) if use_log else data[i]
++        sxy += (i - x_mean) * (yi - y_mean)
++        sxx += (i - x_mean) ** 2
++    slope = sxy / sxx
++    intercept = y_mean - slope * x_mean
++    if use_log:
++        return np.exp(intercept), np.exp(slope), seasonality
++    return intercept, slope, seasonality
+ 
+diff --git a/aeon/forecasting/utils/_nelder_mead.py b/aeon/forecasting/utils/_nelder_mead.py
+index 981679559..0892ede12 100644
+--- a/aeon/forecasting/utils/_nelder_mead.py
++++ b/aeon/forecasting/utils/_nelder_mead.py
+@@ -5,2 +5,3 @@ from numba import njit
+ 
++from aeon.forecasting.utils._extract_paras import _ets_is_damped, _ets_num_params
+ from aeon.forecasting.utils._loss_functions import _arima_fit, _ets_fit
+@@ -21,2 +22,19 @@ def dispatch_loss(fn_id, params, data, model):
+ 
++@njit(cache=True, fastmath={"contract"})
++def _init_arima_simplex(points, data, model, simplex_init):
++    num_params = points.shape[1]
++    points[:] = simplex_init
++    for i in range(num_params):
++        points[i + 1, i] = simplex_init * 1.2
++    if model[0] == 1:
++        # The constant is on the scale of the data while the AR/MA coefficients
++        # are O(1). Started near zero with a tiny step, the simplex needed
++        # hundreds of expansions to reach it and fits routinely stopped at
++        # max_iter far from the optimum. Start it at the series mean, with a
++        # step on the scale of the data.
++        mean = np.mean(data)
++        points[:, 0] = mean
++        points[1, 0] = mean + 0.1 * np.std(data) + 1e-3
++
++
+ @njit(cache=True, fastmath=True)
+@@ -29,2 +47,3 @@ def _init_ets_simplex(points, model):
+     seasonality_type = model[2]
++    damped = trend_type != 0 and _ets_is_damped(model)
+     points[:] = 0.0
+@@ -40,4 +59,5 @@ def _init_ets_simplex(points, model):
+         param_index += 1
+-        base[param_index] = 0.98
+-        param_index += 1
++        if damped:
++            base[param_index] = 0.98
++            param_index += 1
+     if seasonality_type != 0:
+@@ -53,3 +73,3 @@ def _init_ets_simplex(points, model):
+             points[i, param] = base_level * 1.2
+-        elif trend_type != 0 and param == phi_idx:
++        elif damped and param == phi_idx:
+             points[i, param] = 0.9
+@@ -93,3 +113,5 @@ def nelder_mead(
+         Tolerance for convergence. The algorithm stops when the maximum difference
+-        between function values at simplex vertices is less than ``tol``.
++        between function values at simplex vertices is less than ``tol`` and all
++        vertices are within a relative 1e-6 of the best vertex. This is checked
++        every iteration.
+     max_iter : int, default=500
+@@ -110,3 +132,5 @@ def nelder_mead(
+     default to 0.5), with one additional point per dimension at simplex_init*1.2
+-    (0.6 by default) for that dimension.
++    (0.6 by default) for that dimension. For ARIMA models with a constant, the
++    constant instead starts at the mean of ``data``, with a step of 10% of its
++    standard deviation. ETS models use their own starting simplex.
+     - This implementation does not support constraints or bounds on the parameters.
+@@ -126,4 +150,3 @@ def nelder_mead(
+     else:
+-        for i in range(num_params):
+-            points[i + 1][i] = simplex_init * 1.2
++        _init_arima_simplex(points, data, model, simplex_init)
+     return _nelder_mead_from_simplex(loss_id, points, data, model, tol, max_iter)
+@@ -131,2 +154,23 @@ def nelder_mead(
+ 
++@njit(cache=True, fastmath={"contract"})
++def _simplex_converged(points, values, tol):
++    """Check whether a sorted simplex has converged.
++
++    The values at all vertices must be within ``tol`` of the best value, and
++    every vertex within a relative 1e-6 of the best vertex in each coordinate.
++    Equal values alone are not enough: Nelder-Mead can pass through a simplex
++    with near equal values that is still spread out (on a ridge or against a
++    constraint) and then continue to a much better point.
++    """
++    if not np.isfinite(values[0]):
++        return False
++    if np.max(np.abs(values - values[0])) >= tol:
++        return False
++    for i in range(1, len(points)):
++        for j in range(points.shape[1]):
++            if abs(points[i, j] - points[0, j]) > 1e-6 * (1.0 + abs(points[0, j])):
++                return False
++    return True
++
++
+ @njit(cache=True, fastmath={"contract"})
+@@ -150,2 +194,6 @@ def _nelder_mead_from_simplex(loss_id, points, data, model, tol=1e-6, max_iter=5
+ 
++        # Convergence check
++        if _simplex_converged(points, values, tol):
++            break
++
+         # Centroid of the best n points
+@@ -194,9 +242,2 @@ def _nelder_mead_from_simplex(loss_id, points, data, model, tol=1e-6, max_iter=5
+ 
+-        # Convergence check
+-        if (
+-            not np.isnan(values[0])
+-            and not np.isinf(values[0])
+-            and np.max(np.abs(values - values[0])) < tol
+-        ):
+-            break
+     # ``values`` is kept in sync with ``points`` at every exit of the main
+@@ -208 +249,258 @@ def _nelder_mead_from_simplex(loss_id, points, data, model, tol=1e-6, max_iter=5
+     return points[best], values[best]
++
++
++@njit(cache=True, fastmath=True)
++def _ets_param_bounds(x, model):
++    """Return the valid interval of each ETS parameter, others held at ``x``.
++
++    Matches ``_ets_params_are_valid``: 0 <= alpha < 1, 0 <= beta < alpha,
++    0 < phi <= 1 and 0 <= gamma < 1 - alpha. The bounds of alpha therefore
++    depend on beta and gamma, and those of beta and gamma on alpha.
++    """
++    k = len(x)
++    lower = np.zeros(k)
++    upper = np.ones(k)
++    i = 1
++    beta_idx = -1
++    gamma_idx = -1
++    if model[1] != 0:
++        beta_idx = i
++        i += 1
++        if _ets_is_damped(model):
++            i += 1
++    if model[2] != 0:
++        gamma_idx = i
++    if beta_idx >= 0:
++        lower[0] = x[beta_idx]
++        upper[beta_idx] = x[0]
++    if gamma_idx >= 0:
++        upper[0] = 1.0 - x[gamma_idx]
++        upper[gamma_idx] = 1.0 - x[0]
++    return lower, upper
++
++
++@njit(cache=True, fastmath=True)
++def _ets_simplex_around(x0, model):
++    """Build a starting simplex with ``x0`` as one vertex.
++
++    Each other vertex moves one parameter: phi down by 0.08, the others by half
++    their value plus 0.01, upwards if that stays valid, else downwards, else
++    half way towards the further bound of the parameter's valid interval. If
++    that interval is empty (``x0`` is itself on or outside a bound) the
++    parameter moves up by 0.01, so the simplex never collapses.
++    """
++    k = len(x0)
++    lower, upper = _ets_param_bounds(x0, model)
++    phi_idx = 2 if model[1] != 0 and _ets_is_damped(model) else -1
++    points = np.empty((k + 1, k))
++    for i in range(k + 1):
++        points[i] = x0
++    for i in range(k):
++        x = x0[i]
++        if i == phi_idx:
++            new = x - 0.08 if x - 0.08 > 0.0 else 0.5 * (x + 1.0)
++        else:
++            step = 0.5 * x + 0.01
++            if x + step < upper[i]:
++                new = x + step
++            elif x - step > lower[i]:
++                new = x - step
++            else:
++                far = upper[i] if upper[i] - x >= x - lower[i] else lower[i]
++                new = 0.5 * (x + far)
++        if new == x:
++            new = x + 0.01
++        points[i + 1, i] = new
++    return points
++
++
++@njit(cache=True, fastmath=True)
++def _ets_r_style_start(model):
++    """Return a starting point in the style of R's forecast::ets.
++
++    alpha = 0.2, beta = 0.1 * alpha, phi = 0.978 and gamma = 0.05 * (1 - alpha).
++    """
++    x0 = np.empty(_ets_num_params(model))
++    x0[0] = 0.2
++    i = 1
++    if model[1] != 0:
++        x0[i] = 0.02
++        i += 1
++        if _ets_is_damped(model):
++            x0[i] = 0.978
++            i += 1
++    if model[2] != 0:
++        x0[i] = 0.04
++    return x0
++
++
++@njit(cache=True, fastmath={"contract"})
++def _fit_ets_parameters(data, model, max_iter=200, tol=1e-6):
++    """Fit ETS smoothing parameters by minimising the AIC with Nelder-Mead.
++
++    The ETS likelihood surface often has several local minima, and a single
++    Nelder-Mead run from a fixed starting simplex regularly stops in a poor
++    one. Run from two different starting points (aeon's default simplex and an
++    R-style start with small smoothing parameters), then restart from the best
++    result, and return the best of the three runs.
++
++    Parameters
++    ----------
++    data : np.ndarray
++        The series being fitted.
++    model : np.ndarray
++        ETS model array, see ``_ets_fit``.
++    max_iter : int, default=200
++        Maximum Nelder-Mead iterations per run.
++    tol : float, default=1e-6
++        Convergence tolerance per run.
++
++    Returns
++    -------
++    best_params : np.ndarray
++        Smoothing parameters, laid out as in ``_extract_ets_params``.
++    best_value : float
++        AIC at ``best_params``.
++    """
++    k = _ets_num_params(model)
++    points = np.empty((k + 1, k))
++    _init_ets_simplex(points, model)
++    best_x, best_v = _nelder_mead_from_simplex(1, points, data, model, tol, max_iter)
++    x, v = _nelder_mead_from_simplex(
++        1,
++        _ets_simplex_around(_ets_r_style_start(model), model),
++        data,
++        model,
++        tol,
++        max_iter,
++    )
++    if v < best_v:
++        best_x, best_v = x, v
++    x, v = _nelder_mead_from_simplex(
++        1, _ets_simplex_around(best_x, model), data, model, tol, max_iter
++    )
++    if v < best_v:
++        best_x, best_v = x, v
++    return best_x, best_v
++
++
++@njit(cache=True, fastmath={"contract"})
++def _lstsq(X, y):
++    """Least squares coefficients, NaN if the problem is underdetermined."""
++    if X.shape[0] <= X.shape[1]:
++        return np.full(X.shape[1], np.nan)
++    return np.linalg.lstsq(X, y)[0]
++
++
++@njit(cache=True, fastmath={"contract"})
++def _hannan_rissanen(data, model):
++    """Hannan-Rissanen estimates of an ARMA model, as ARIMA starting values.
++
++    Fit a long autoregression by least squares to estimate the innovations,
++    then regress the series on its own lags and the lagged innovations [1]_.
++    For a pure AR model this is the least squares fit, which is the conditional
++    sum of squares optimum. Returns ``[c?, phi..., theta...]`` in the layout of
++    ``_extract_arma_params``, or NaNs if the series is too short.
++
++    References
++    ----------
++    .. [1] E. J. Hannan and J. Rissanen, Recursive estimation of mixed
++       autoregressive-moving average order. Biometrika, 69(1), 81-94, 1982.
++    """
++    c, p, q = model[0], model[1], model[2]
++    n = len(data)
++    out = np.full(c + p + q, np.nan)
++    if q == 0:
++        resid = np.zeros(0)
++        start = p
++    else:
++        # long autoregression, of order 10 log10(n) as in R's ar()
++        m = int(min(max(p + q, np.ceil(10.0 * np.log10(n))), n // 4))
++        if m < 1:
++            return out
++        X = np.ones((n - m, m + 1))
++        for j in range(m):
++            X[:, j + 1] = data[m - j - 1 : n - j - 1]
++        coef = _lstsq(X, data[m:])
++        if np.isnan(coef[0]):
++            return out
++        resid = np.zeros(n)
++        resid[m:] = data[m:] - X @ coef
++        start = m + max(p, q)
++    if n - start <= c + p + q:
++        return out
++    X = np.ones((n - start, c + p + q))
++    for j in range(p):
++        X[:, c + j] = data[start - j - 1 : n - j - 1]
++    for j in range(q):
++        X[:, c + p + j] = resid[start - j - 1 : n - j - 1]
++    return _lstsq(X, data[start:])
++
++
++@njit(cache=True, fastmath={"contract"})
++def _arima_simplex_around(x0, data, model):
++    """Build a starting simplex with ``x0`` as one vertex.
++
++    Each other vertex moves one parameter: the constant by 10% of the standard
++    deviation of ``data``, AR and MA coefficients by 0.1.
++    """
++    k = len(x0)
++    points = np.empty((k + 1, k))
++    for i in range(k + 1):
++        points[i] = x0
++    for i in range(k):
++        if model[0] == 1 and i == 0:
++            points[i + 1, i] += 0.1 * np.std(data) + 1e-3
++        else:
++            points[i + 1, i] += 0.1
++    return points
++
++
++@njit(cache=True, fastmath={"contract"})
++def _fit_arima_parameters(data, model, max_iter=200, simplex_init=0.1, tol=1e-6):
++    """Fit ARMA parameters by minimising the AIC with Nelder-Mead.
++
++    The conditional sum of squares surface of higher order ARMA models has
++    several local minima. Run Nelder-Mead from the default starting simplex
++    (constant at the series mean) and from Hannan-Rissanen estimates, then
++    restart from the best result, and return the best of the three runs.
++
++    Parameters
++    ----------
++    data : np.ndarray
++        The (differenced) series being fitted.
++    model : np.ndarray
++        ``[constant, p, q]``.
++    max_iter : int, default=200
++        Maximum Nelder-Mead iterations per run.
++    simplex_init : float, default=0.1
++        Starting value of the AR and MA coefficients in the default simplex.
++    tol : float, default=1e-6
++        Convergence tolerance per run.
++
++    Returns
++    -------
++    best_params : np.ndarray
++        Parameters, laid out as in ``_extract_arma_params``.
++    best_value : float
++        AIC at ``best_params``.
++    """
++    k = model[0] + model[1] + model[2]
++    points = np.empty((k + 1, k))
++    _init_arima_simplex(points, data, model, simplex_init)
++    best_x, best_v = _nelder_mead_from_simplex(0, points, data, model, tol, max_iter)
++    if k == 0:
++        return best_x, best_v
++    x0 = _hannan_rissanen(data, model)
++    if np.all(np.isfinite(x0)):
++        x, v = _nelder_mead_from_simplex(
++            0, _arima_simplex_around(x0, data, model), data, model, tol, max_iter
++        )
++        if v < best_v:
++            best_x, best_v = x, v
++    x, v = _nelder_mead_from_simplex(
++        0, _arima_simplex_around(best_x, data, model), data, model, tol, max_iter
++    )
++    if v < best_v:
++        best_x, best_v = x, v
++    return best_x, best_v
+diff --git a/aeon/forecasting/utils/tests/test_utils.py b/aeon/forecasting/utils/tests/test_utils.py
+index 111815cb9..12562c40b 100644
+--- a/aeon/forecasting/utils/tests/test_utils.py
++++ b/aeon/forecasting/utils/tests/test_utils.py
+@@ -18,3 +18,3 @@ from aeon.forecasting.utils._nelder_mead import dispatch_loss, nelder_mead
+             np.array([1, 1, 1]),
+-            20.0745,
++            23.5931,
+         ),
+@@ -269 +269,113 @@ def test_nelder_mead_from_custom_simplex(loss_id, model, points):
+     assert np.array_equal(points, start)
++
++
++def _trending_seasonal(n=120, seed=0):
++    rng = np.random.default_rng(seed)
++    t = np.arange(float(n))
++    return 50.0 + 0.5 * t + 10.0 * np.sin(2 * np.pi * t / 12) + rng.normal(0, 1, n)
++
++
++def test_fit_ets_parameters_reaches_optimum():
++    """The multi-start fit escapes a local minimum a single run stops in.
++
++    For ETS(M,A,M) on this series, one Nelder-Mead run from the default simplex
++    stops ~100 AIC above the optimum. Compare against scipy's Nelder-Mead from
++    several starting points.
++    """
++    from scipy.optimize import minimize
++
++    from aeon.forecasting.utils._loss_functions import _ets_fit
++    from aeon.forecasting.utils._nelder_mead import _fit_ets_parameters
++
++    data = _trending_seasonal()
++    model = np.array([2, 1, 2, 12, 1], dtype=np.int32)
++    _, value = _fit_ets_parameters(data, model)
++
++    def loss(x):
++        v = _ets_fit(np.asarray(x, dtype=np.float64), data, model)[0]
++        return v if np.isfinite(v) else 1e300
++
++    ref = min(
++        minimize(loss, x0, method="Nelder-Mead", options={"maxiter": 20000}).fun
++        for x0 in (
++            [0.1, 0.01, 0.98, 0.05],
++            [0.3, 0.05, 0.9, 0.2],
++            [0.02, 0.001, 1.0, 0.7],
++        )
++    )
++    assert value <= ref + 0.5
++
++
++@pytest.mark.parametrize("seed", range(5))
++@pytest.mark.parametrize(
++    "model",
++    [[1, 1, 0, 1, 0], [1, 1, 0, 1, 1], [1, 0, 1, 12, 0], [2, 1, 2, 12, 1]],
++)
++def test_fit_ets_parameters_not_worse_than_single_run(seed, model):
++    """Keeping the best of several runs never loses to the single default run."""
++    from aeon.forecasting.utils._extract_paras import _ets_num_params
++    from aeon.forecasting.utils._nelder_mead import _fit_ets_parameters
++
++    data = _trending_seasonal(seed=seed)
++    model = np.array(model, dtype=np.int32)
++    _, single = nelder_mead(1, _ets_num_params(model), data, model, max_iter=200)
++    _, multi = _fit_ets_parameters(data, model, max_iter=200)
++    assert multi <= single
++
++
++@pytest.mark.parametrize(
++    "x0, model",
++    [
++        ([0.95, 0.9, 0.99, 0.04], [1, 1, 1, 12, 1]),
++        ([0.2, 0.02, 0.978, 0.04], [1, 1, 1, 12, 1]),
++        ([0.6, 0.39], [1, 0, 1, 12, 0]),
++        ([0.3, 0.29, 0.5, 0.69], [1, 1, 1, 12, 1]),
++        ([0.0, 0.0], [1, 1, 0, 1, 0]),  # invalid start on a bound
++    ],
++)
++def test_ets_simplex_around_stays_valid(x0, model):
++    """Every vertex of a restart simplex is inside the valid parameter region."""
++    from aeon.forecasting.utils._extract_paras import _extract_ets_params
++    from aeon.forecasting.utils._loss_functions import _ets_params_are_valid
++    from aeon.forecasting.utils._nelder_mead import _ets_simplex_around
++
++    model = np.array(model, dtype=np.int32)
++    x0 = np.array(x0)
++    points = _ets_simplex_around(x0, model)
++    assert points.shape == (len(x0) + 1, len(x0))
++    assert np.allclose(points[0], x0)
++    # the simplex is not degenerate: each vertex differs from x0 in one place
++    assert np.all(np.sum(points[1:] != points[0], axis=1) == 1)
++    a, b, g, phi = _extract_ets_params(x0, model)
++    if _ets_params_are_valid(a, b, g, phi, model[1], model[2]):
++        for x in points[1:]:
++            a, b, g, phi = _extract_ets_params(x, model)
++            assert _ets_params_are_valid(a, b, g, phi, model[1], model[2])
++
++
++def test_ets_r_style_start_layout():
++    """The R-style start follows the parameter layout of the model."""
++    from aeon.forecasting.utils._nelder_mead import _ets_r_style_start
++
++    assert np.allclose(
++        _ets_r_style_start(np.array([1, 1, 1, 12, 1])), [0.2, 0.02, 0.978, 0.04]
++    )
++    assert np.allclose(
++        _ets_r_style_start(np.array([1, 1, 1, 12, 0])), [0.2, 0.02, 0.04]
++    )
++    assert np.allclose(_ets_r_style_start(np.array([1, 0, 0, 1])), [0.2])
++
++
++def test_simplex_converged():
++    """Convergence needs close values and close vertices, at a finite best."""
++    from aeon.forecasting.utils._nelder_mead import _simplex_converged
++
++    tight = np.array([[1.0, 2.0], [1.0 + 1e-8, 2.0], [1.0, 2.0 - 1e-8]])
++    assert _simplex_converged(tight, np.array([5.0, 5.0 + 1e-8, 5.0 + 1e-7]), 1e-6)
++    # values close, but the vertices are spread out
++    spread = np.array([[1.0, 2.0], [1.5, 2.0], [1.0, 2.5]])
++    assert not _simplex_converged(spread, np.array([5.0, 5.0, 5.0]), 1e-6)
++    # vertices close, but the values are not
++    assert not _simplex_converged(tight, np.array([5.0, 5.1, 5.2]), 1e-6)
++    # a non-finite best value never counts as converged
++    assert not _simplex_converged(tight, np.array([np.inf, np.inf, np.inf]), 1e-6)
+diff --git a/examples/forecasting/stats/ets.ipynb b/examples/forecasting/stats/ets.ipynb
+index 28e6106fe..26b3fa12c 100644
+--- a/examples/forecasting/stats/ets.ipynb
++++ b/examples/forecasting/stats/ets.ipynb
+@@ -57,3 +57,4 @@
+     "- **`error_type`** (default `'additive'`): `'additive'` or `'multiplicative'`. Multiplicative error requires strictly positive data.\n",
+-    "- **`trend_type`** (default `None`): `None`, `'additive'`, or `'multiplicative'`. An additive trend here is automatically **damped** by an estimated $\\phi$.\n",
++    "- **`trend_type`** (default `None`): `None`, `'additive'`, or `'multiplicative'`.\n",
++    "- **`damped_trend`** (default `True`): whether a trend is **damped** by an estimated $\\phi$. Set `damped_trend=False` for an undamped trend ($\\phi = 1$, e.g. Holt's linear method). `AutoETS` considers both unless its own `damped_trend` is set.\n",
+     "- **`seasonality_type`** (default `None`): `None`, `'additive'`, or `'multiplicative'`.\n",

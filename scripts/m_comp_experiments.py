@@ -1323,7 +1323,7 @@ class TVPDiffForecaster:
         return y[-1] + np.cumsum(path)
 
 
-_AR_UTILS = Path(os.environ.get("AEON_AR", "aeon-ar")) / "aeon/forecasting/utils/_ar.py"  # branch ar
+_AR_UTILS = Path(os.environ.get("AEON_AR", Path(__file__).resolve().parents[1] / "aeon_dev/ar")) / "aeon/forecasting/utils/_ar.py"  # branch ar
 
 
 def _ar_utils():
@@ -1340,7 +1340,7 @@ def _ar_utils():
     return mod
 
 
-_FOUR_THETA = Path(os.environ.get("AEON_4THETA", "aeon-4theta")) / "aeon/forecasting"  # branch four-theta, 7ff22023f
+_FOUR_THETA = Path(os.environ.get("AEON_4THETA", Path(__file__).resolve().parents[1] / "aeon_dev/four_theta")) / "aeon/forecasting"  # branch four-theta, 7ff22023f
 
 
 def _four_theta_class():

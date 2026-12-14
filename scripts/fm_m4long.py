@@ -1,4 +1,4 @@
-"""Zero-shot foundation models (foundation-model wrappers) on the 761 long M4 series (or ``--benchmark``), rolling one step at test
+"""Zero-shot foundation models (scripts/foundation) on the 761 long M4 series (or ``--benchmark``), rolling one step at test
 origins 30..59 (cut = n - 60 + origin), batched over the series at each origin; then scored against SCUM
 and WIND-SCUM as m4long_ml_score.py. Run in the model's env, e.g.
 
